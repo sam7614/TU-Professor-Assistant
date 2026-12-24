@@ -25,19 +25,28 @@ import {
 } from 'lucide-react';
 import type {
   AcademicCatalog,
+  AiRecommendationRecord,
   ChartData,
   CounselingRecord,
+  FacultyDecisionType,
+  FacultyReviewRecord,
+  FollowUpRecord,
+  FollowUpStatus,
   NetworkLink,
   NetworkNode,
   Student,
 } from './types';
 import {
   clearRuntimeSupabaseConfig,
+  createFacultyReviewRecord,
+  createFollowUpTask,
   createProfessorCounselingRecord,
+  generateGroundedProposal,
   getSupabaseClient,
   getSupabaseConfig,
   saveRuntimeSupabaseConfig,
   testSupabaseConnection,
+  updateFollowUpTaskStatus,
   updateProfessorCounselingStatus,
 } from './services/supabaseClient';
 import {
@@ -106,6 +115,29 @@ type DataValue = SyncState & {
     studentNo: string,
     recordId: string,
     status: '접수' | '진행중' | '완료'
+  ) => Promise<void>;
+  generateProposal: (student: Student) => Promise<AiRecommendationRecord>;
+  addFacultyReview: (input: {
+    studentNo: string;
+    proposalId?: string | null;
+    decisionType: FacultyDecisionType;
+    rationale: string;
+    sharedSummary: string;
+    isSharedWithStudent: boolean;
+    boundSnapshotRev: string;
+  }) => Promise<FacultyReviewRecord>;
+  addFollowUp: (input: {
+    studentNo: string;
+    taskTitle: string;
+    dueDate?: string | null;
+    ownerRole?: 'student' | 'faculty' | 'joint';
+    note?: string;
+    reviewId?: string | null;
+  }) => Promise<FollowUpRecord>;
+  updateFollowUpStatus: (
+    studentNo: string,
+    taskId: string,
+    status: FollowUpStatus
   ) => Promise<void>;
 };
 
@@ -331,6 +363,147 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
     []
   );
 
+  const generateProposal = useCallback(
+    async (student: Student) => {
+      const created = await generateGroundedProposal(student, catalog);
+      setAllStudents((prev) =>
+        prev.map((s) =>
+          s.studentId === student.studentId
+            ? {
+                ...s,
+                aiRecommendations: [created, ...(s.aiRecommendations || [])],
+                timeline: [
+                  {
+                    id: `prop-${created.id}`,
+                    date: created.createdAt.slice(0, 10),
+                    kind: 'proposal',
+                    actor: 'AI',
+                    title: 'AI 상담 제안 생성 (rule-assisted)',
+                    detail: `모듈 제안 ${created.recommendations?.microDegrees?.length || 0}건 · 성찰 입력 ${
+                      created.recommendations?.reflectionInputUsed ? '포함' : '미포함'
+                    }`,
+                    statusLabel: '원제안',
+                    snapshotRev: created.recommendations?.snapshotRev,
+                  },
+                  ...(s.timeline || []),
+                ],
+              }
+            : s
+        )
+      );
+      return created;
+    },
+    [catalog]
+  );
+
+  const addFacultyReview = useCallback(
+    async (input: {
+      studentNo: string;
+      proposalId?: string | null;
+      decisionType: FacultyDecisionType;
+      rationale: string;
+      sharedSummary: string;
+      isSharedWithStudent: boolean;
+      boundSnapshotRev: string;
+    }) => {
+      const created = await createFacultyReviewRecord(input);
+      const labelMap: Record<FacultyDecisionType, string> = {
+        adopted: '채택',
+        modified: '수정',
+        rejected: '기각',
+        deferred: '보류',
+        manual: '수동검토',
+      };
+      setAllStudents((prev) =>
+        prev.map((s) => {
+          if (s.studentId !== input.studentNo) return s;
+          const nextReviews = [created, ...(s.facultyReviews || [])];
+          return {
+            ...s,
+            facultyReviews: nextReviews,
+            hasStaleReview: nextReviews.some((r) => r.effectiveValidity === 'stale'),
+            timeline: [
+              {
+                id: `rev-${created.id}`,
+                date: created.createdAt.slice(0, 10),
+                kind: 'review',
+                actor: '교수자',
+                title: `교수자 검토 [${labelMap[created.decisionType]}]`,
+                detail: created.sharedSummary || created.rationale || '판단 사유 기록됨',
+                statusLabel: created.isSharedWithStudent ? '학생 공유됨' : '내부 기록',
+                snapshotRev: created.boundSnapshotRev || undefined,
+              },
+              ...(s.timeline || []),
+            ],
+          };
+        })
+      );
+      return created;
+    },
+    []
+  );
+
+  const addFollowUp = useCallback(
+    async (input: {
+      studentNo: string;
+      taskTitle: string;
+      dueDate?: string | null;
+      ownerRole?: 'student' | 'faculty' | 'joint';
+      note?: string;
+      reviewId?: string | null;
+    }) => {
+      const created = await createFollowUpTask(input);
+      setAllStudents((prev) =>
+        prev.map((s) =>
+          s.studentId === input.studentNo
+            ? {
+                ...s,
+                followUps: [created, ...(s.followUps || [])],
+                timeline: [
+                  {
+                    id: `fu-${created.id}`,
+                    date: created.dueDate || created.createdAt.slice(0, 10),
+                    kind: 'followup',
+                    actor:
+                      created.ownerRole === 'faculty'
+                        ? '교수자'
+                        : created.ownerRole === 'joint'
+                          ? '공동'
+                          : '학생',
+                    title: `합의 후속 과제: ${created.taskTitle}`,
+                    detail: created.note || '이행 점검 예정',
+                    statusLabel: '예정',
+                  },
+                  ...(s.timeline || []),
+                ],
+              }
+            : s
+        )
+      );
+      return created;
+    },
+    []
+  );
+
+  const updateFollowUpStatus = useCallback(
+    async (studentNo: string, taskId: string, status: FollowUpStatus) => {
+      await updateFollowUpTaskStatus(taskId, status);
+      setAllStudents((prev) =>
+        prev.map((s) =>
+          s.studentId === studentNo
+            ? {
+                ...s,
+                followUps: (s.followUps || []).map((f) =>
+                  f.id === taskId ? { ...f, status } : f
+                ),
+              }
+            : s
+        )
+      );
+    },
+    []
+  );
+
   // Build department summary cards from live Supabase data
   const departmentSummaries = useMemo<DepartmentSummary[]>(() => {
     const deptNames = Array.from(
@@ -446,6 +619,10 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
       openConfigModal: () => setIsConfigOpen(true),
       addCounseling,
       updateCounselingStatus,
+      generateProposal,
+      addFacultyReview,
+      addFollowUp,
+      updateFollowUpStatus,
     }),
     [
       sync,
@@ -460,6 +637,10 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
       refresh,
       addCounseling,
       updateCounselingStatus,
+      generateProposal,
+      addFacultyReview,
+      addFollowUp,
+      updateFollowUpStatus,
     ]
   );
 

@@ -138,6 +138,93 @@ export interface CounselingRecord {
   createdAt?: string;
 }
 
+export interface AiProposalItem {
+  title: string;
+  dept?: string;
+  reason: string;
+  matchType?: 'Strong' | 'Normal' | string;
+  tags?: string[];
+  missingInfo?: string[];
+}
+
+export interface AiRecommendationRecord {
+  id: string;
+  studentNo: string;
+  profileSnapshot: Record<string, unknown>;
+  recommendations: {
+    microDegrees?: AiProposalItem[];
+    doubleMajors?: AiProposalItem[];
+    minors?: AiProposalItem[];
+    evidence?: string[];
+    missingInfo?: string[];
+    reflectionInputUsed?: boolean;
+    source?: 'llm' | 'rule-assisted' | 'mock' | string;
+    snapshotRev?: string;
+  };
+  createdAt: string;
+}
+
+export type FacultyDecisionType = 'adopted' | 'modified' | 'rejected' | 'deferred' | 'manual';
+
+export interface FacultyReviewRecord {
+  id: string;
+  studentNo: string;
+  proposalId: string | null;
+  reviewerName: string;
+  decisionType: FacultyDecisionType;
+  rationale: string;
+  sharedSummary: string;
+  isSharedWithStudent: boolean;
+  boundSnapshotRev: string;
+  validity: 'valid' | 'stale';
+  effectiveValidity: 'valid' | 'stale';
+  staleReason?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type FollowUpStatus = 'planned' | 'in_progress' | 'done';
+
+export interface FollowUpRecord {
+  id: string;
+  studentNo: string;
+  reviewId?: string | null;
+  counselingId?: string | null;
+  taskTitle: string;
+  dueDate?: string | null;
+  status: FollowUpStatus;
+  ownerRole: 'student' | 'faculty' | 'joint';
+  note: string;
+  createdAt: string;
+}
+
+export interface StudentReflectionRecord {
+  id: string;
+  studentNo: string;
+  linkedEventType: string;
+  linkedEventId?: string | null;
+  /** 교수자 공유 허용 && 미회수인 경우에만 원문 포함; 비공개/회수 시 null */
+  visibleContent: string | null;
+  shareFaculty: boolean;
+  allowAi: boolean;
+  /** T3-P06 4조합 규칙: shareFaculty && allowAi && !revokedAt 일 때만 true */
+  eligibleForAi: boolean;
+  revokedAt?: string | null;
+  createdAt: string;
+}
+
+export interface TimelineEvent {
+  id: string;
+  date: string;
+  kind: 'plan' | 'proposal' | 'review' | 'counseling' | 'followup' | 'reflection';
+  actor: '학생' | 'AI' | '교수자' | '공동';
+  title: string;
+  detail: string;
+  statusLabel?: string;
+  snapshotRev?: string;
+  isStale?: boolean;
+}
+
 export interface Student {
   college?: string;
   departmentId?: string;
@@ -158,6 +245,14 @@ export interface Student {
   curriculumPlans?: CurriculumPlanRecord[];
   cartItems?: ModuleCartRecord[];
   counselingRecords?: CounselingRecord[];
+  aiRecommendations?: AiRecommendationRecord[];
+  facultyReviews?: FacultyReviewRecord[];
+  followUps?: FollowUpRecord[];
+  reflections?: StudentReflectionRecord[];
+  timeline?: TimelineEvent[];
+  studentSnapshotRev?: string;
+  hasStaleReview?: boolean;
+  missingRulesNotice?: string[];
 
   id: string;
   name: string;

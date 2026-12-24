@@ -337,6 +337,17 @@ function App() {
           )}
           {currentView === 'consultation' && <ConsultationAdvisor />}
           {currentView === 'analytics' && <ModuleAnalytics />}
+
+          {/* Official Academic Boundary Notice (Layer 6 · T3-P01) */}
+          <footer className="mt-8 pt-4 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--muted)]">
+            <p>
+              <strong>공식 학사 경계 안내 (T3-P01):</strong> 본 시스템의 이수 현황·AI 제안·교수 검토는
+              학습설계 어드바이징 지원용이며, 대학 공식 수강신청·대체/중복 학점 인정·졸업 판정을 대체하지 않습니다.
+            </p>
+            <p className="font-mono text-[11px]">
+              미확인 규정(개설·시간표·선수과목)은 대학 학사포털 확인 필요
+            </p>
+          </footer>
         </main>
       </div>
 

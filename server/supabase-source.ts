@@ -4,14 +4,21 @@ import type {
   AcademicCourse,
   AcademicDepartment,
   AcademicModule,
+  AiRecommendationRecord,
   CounselingRecord,
   CurriculumPlanRecord,
+  FacultyDecisionType,
+  FacultyReviewRecord,
+  FollowUpRecord,
+  FollowUpStatus,
   ModuleCartRecord,
   ModuleSubjectStatus,
   Student,
   StudentEnrollmentRecord,
   StudentModuleProgressRecord,
   StudentProfileRecord,
+  StudentReflectionRecord,
+  TimelineEvent,
 } from '../src/types.js';
 
 export class SupabaseDataError extends Error {}
@@ -28,6 +35,10 @@ export interface RawSupabaseTables {
   curriculumPlans: Record<string, unknown>[];
   moduleCart: Record<string, unknown>[];
   counselingRecords: Record<string, unknown>[];
+  aiRecommendations?: Record<string, unknown>[];
+  facultyReviews?: Record<string, unknown>[];
+  followUps?: Record<string, unknown>[];
+  reflections?: Record<string, unknown>[];
 }
 
 export interface SupabaseAcademicSnapshot {
@@ -47,6 +58,10 @@ export interface SupabaseAcademicSnapshot {
     curriculumPlans: number;
     cartItems: number;
     counselingRecords: number;
+    aiRecommendations: number;
+    facultyReviews: number;
+    followUps: number;
+    reflections: number;
   };
 }
 
@@ -58,6 +73,20 @@ const AVATAR_COLORS = [
   'bg-rose-100',
   'bg-indigo-100',
 ];
+
+const DECISION_LABELS: Record<FacultyDecisionType, string> = {
+  adopted: '채택',
+  modified: '수정',
+  rejected: '기각',
+  deferred: '보류',
+  manual: '수동검토',
+};
+
+const FOLLOWUP_LABELS: Record<FollowUpStatus, string> = {
+  planned: '예정',
+  in_progress: '진행중',
+  done: '완료',
+};
 
 function str(value: unknown, fallback = ''): string {
   if (value === null || value === undefined) return fallback;
@@ -108,6 +137,11 @@ function computeModuleProgressPercent(mod: StudentModuleProgressRecord | undefin
 }
 
 export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): SupabaseAcademicSnapshot {
+  const rawAiRecs = rows.aiRecommendations || [];
+  const rawReviews = rows.facultyReviews || [];
+  const rawFollowUps = rows.followUps || [];
+  const rawReflections = rows.reflections || [];
+
   const departments: AcademicDepartment[] = rows.departments.map((d) => ({
     deptCode: str(d.dept_code),
     departmentName: str(d.department_name),
@@ -168,7 +202,6 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
   const moduleByDeptAndName = new Map(modules.map((m) => [`${m.departmentName}::${m.moduleName}`, m]));
   const moduleByName = new Map(modules.map((m) => [m.moduleName, m]));
 
-  // Group child rows by student_no
   const enrollmentsByStudent = new Map<string, StudentEnrollmentRecord[]>();
   for (const e of rows.enrollments) {
     const studentNo = str(e.student_no);
@@ -292,16 +325,108 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
     });
     counselingByStudent.set(studentNo, list);
   }
-
-  // Sort counseling records newest first per student
   for (const list of counselingByStudent.values()) {
     list.sort((a, b) => (b.requestedDate || '').localeCompare(a.requestedDate || ''));
+  }
+
+  // Group AI recommendations
+  const aiRecsByStudent = new Map<string, AiRecommendationRecord[]>();
+  for (const rec of rawAiRecs) {
+    const studentNo = str(rec.student_no);
+    if (!studentNo) continue;
+    const list = aiRecsByStudent.get(studentNo) || [];
+    list.push({
+      id: str(rec.id),
+      studentNo,
+      profileSnapshot:
+        typeof rec.profile_snapshot === 'object' && rec.profile_snapshot !== null
+          ? (rec.profile_snapshot as Record<string, unknown>)
+          : {},
+      recommendations:
+        typeof rec.recommendations === 'object' && rec.recommendations !== null
+          ? (rec.recommendations as AiRecommendationRecord['recommendations'])
+          : {},
+      createdAt: str(rec.created_at),
+    });
+    aiRecsByStudent.set(studentNo, list);
+  }
+  for (const list of aiRecsByStudent.values()) {
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  // Group reflections with strict T3-P06 4-combination privacy enforcement
+  const reflectionsByStudent = new Map<string, StudentReflectionRecord[]>();
+  for (const ref of rawReflections) {
+    const studentNo = str(ref.student_no);
+    if (!studentNo) continue;
+    const shareFaculty = ref.share_faculty === true;
+    const allowAi = ref.allow_ai === true;
+    const revokedAt = ref.revoked_at ? str(ref.revoked_at) : null;
+    const isVisibleToFaculty = shareFaculty && !revokedAt;
+    const eligibleForAi = shareFaculty && allowAi && !revokedAt;
+
+    const list = reflectionsByStudent.get(studentNo) || [];
+    list.push({
+      id: str(ref.id),
+      studentNo,
+      linkedEventType: str(ref.linked_event_type, 'consultation'),
+      linkedEventId: ref.linked_event_id ? str(ref.linked_event_id) : null,
+      visibleContent: isVisibleToFaculty ? str(ref.content) : null,
+      shareFaculty,
+      allowAi,
+      eligibleForAi,
+      revokedAt,
+      createdAt: str(ref.created_at),
+    });
+    reflectionsByStudent.set(studentNo, list);
+  }
+  for (const list of reflectionsByStudent.values()) {
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  // Group follow-ups
+  const followUpsByStudent = new Map<string, FollowUpRecord[]>();
+  for (const fu of rawFollowUps) {
+    const studentNo = str(fu.student_no);
+    if (!studentNo) continue;
+    const rawStatus = str(fu.status, 'planned');
+    const status: FollowUpStatus =
+      rawStatus === 'done' || rawStatus === 'in_progress' ? rawStatus : 'planned';
+    const rawOwner = str(fu.owner_role, 'student');
+    const ownerRole: FollowUpRecord['ownerRole'] =
+      rawOwner === 'faculty' || rawOwner === 'joint' ? rawOwner : 'student';
+    const list = followUpsByStudent.get(studentNo) || [];
+    list.push({
+      id: str(fu.id),
+      studentNo,
+      reviewId: fu.review_id ? str(fu.review_id) : null,
+      counselingId: fu.counseling_id ? str(fu.counseling_id) : null,
+      taskTitle: str(fu.task_title),
+      dueDate: fu.due_date ? str(fu.due_date) : null,
+      status,
+      ownerRole,
+      note: str(fu.note),
+      createdAt: str(fu.created_at),
+    });
+    followUpsByStudent.set(studentNo, list);
+  }
+  for (const list of followUpsByStudent.values()) {
+    list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  // Group raw faculty reviews (validity evaluated per student below against studentSnapshotRev)
+  const rawReviewsByStudent = new Map<string, Record<string, unknown>[]>();
+  for (const rv of rawReviews) {
+    const studentNo = str(rv.student_no);
+    if (!studentNo) continue;
+    const list = rawReviewsByStudent.get(studentNo) || [];
+    list.push(rv);
+    rawReviewsByStudent.set(studentNo, list);
   }
 
   const deptNames = Array.from(new Set(rows.students.map((s) => str(s.department)).filter(Boolean))).sort();
   const deptIndexMap = new Map(deptNames.map((name, idx) => [name, idx]));
 
-  // Build peer groups by same department & grade
   const cohortMap = new Map<string, string[]>();
   for (const s of rows.students) {
     const key = `${str(s.department)}::${num(s.grade, 1)}`;
@@ -326,16 +451,83 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
     const dataSource = str(raw.data_source, 'sis_mock');
     const sisSyncedAt = str(raw.sis_synced_at);
 
-    const enrollments = (enrollmentsByStudent.get(studentNo) || []).sort((a, b) =>
-      b.semester.localeCompare(a.semester) || a.courseCode.localeCompare(b.courseCode)
+    const enrollments = (enrollmentsByStudent.get(studentNo) || []).sort(
+      (a, b) => b.semester.localeCompare(a.semester) || a.courseCode.localeCompare(b.courseCode)
     );
     const modList = moduleProgressByStudent.get(studentNo) || [];
     const profile = profileByStudent.get(studentNo);
     const curriculumPlans = plansByStudent.get(studentNo) || [];
     const cartItems = cartByStudent.get(studentNo) || [];
     const counselingRecords = counselingByStudent.get(studentNo) || [];
+    const aiRecommendations = aiRecsByStudent.get(studentNo) || [];
+    const followUps = followUpsByStudent.get(studentNo) || [];
+    const reflections = reflectionsByStudent.get(studentNo) || [];
 
-    // Primary module selection: in_progress > completed > recommended > enrollment fallback
+    // Deterministic per-student input revision for stale review detection (T3-P05)
+    const studentSnapshotRev = `rev-${simpleHash(
+      JSON.stringify({
+        creditsEarned,
+        takingCredits,
+        gpa,
+        enrollmentCount: enrollments.length,
+        careerGoal: profile?.careerGoal || '',
+        planCount: curriculumPlans.length,
+      })
+    ).slice(0, 8)}`;
+
+    const latestRevokedAt = reflections
+      .map((r) => r.revokedAt)
+      .filter(Boolean)
+      .sort()
+      .reverse()[0];
+
+    const facultyReviews: FacultyReviewRecord[] = (rawReviewsByStudent.get(studentNo) || [])
+      .map((rv) => {
+        const rawDecision = str(rv.decision_type, 'manual');
+        const decisionType: FacultyDecisionType =
+          rawDecision === 'adopted' ||
+          rawDecision === 'modified' ||
+          rawDecision === 'rejected' ||
+          rawDecision === 'deferred'
+            ? rawDecision
+            : 'manual';
+        const storedValidity: 'valid' | 'stale' =
+          str(rv.validity, 'valid') === 'stale' ? 'stale' : 'valid';
+        const boundRev = str(rv.bound_snapshot_rev);
+        const createdAt = str(rv.created_at);
+
+        let effectiveValidity: 'valid' | 'stale' = storedValidity;
+        let staleReason: string | null = storedValidity === 'stale' ? '관리자/시스템 재검토 지정' : null;
+        if (boundRev && boundRev !== studentSnapshotRev) {
+          effectiveValidity = 'stale';
+          staleReason = `검토 당시 입력 기준(${boundRev})과 현재 학사/목표 기준(${studentSnapshotRev})이 변경되었습니다.`;
+        } else if (latestRevokedAt && createdAt && latestRevokedAt > createdAt) {
+          effectiveValidity = 'stale';
+          staleReason = '학생이 성찰 공유/AI 허용을 회수하여 파생 요약의 재검토가 필요합니다.';
+        }
+
+        return {
+          id: str(rv.id),
+          studentNo,
+          proposalId: rv.proposal_id ? str(rv.proposal_id) : null,
+          reviewerName: str(rv.reviewer_name, '담당 지도교수'),
+          decisionType,
+          rationale: str(rv.rationale),
+          sharedSummary: str(rv.shared_summary),
+          isSharedWithStudent: rv.is_shared_with_student === true,
+          boundSnapshotRev: boundRev,
+          validity: storedValidity,
+          effectiveValidity,
+          staleReason,
+          createdAt,
+          updatedAt: rv.updated_at ? str(rv.updated_at) : undefined,
+        };
+      })
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+    const hasStaleReview = facultyReviews.some((r) => r.effectiveValidity === 'stale');
+
+    // Primary module selection
     const sortedModules = [...modList].sort((a, b) => {
       const rank = (s: string) => (s === 'in_progress' ? 0 : s === 'completed' ? 1 : 2);
       const diff = rank(a.status) - rank(b.status);
@@ -360,11 +552,11 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
     );
     const gradedCredits = gradedEnrollments.reduce((sum, e) => sum + e.credits, 0);
 
-    // Counseling & risk status
     const hasOpenRequest = counselingRecords.some((c) => c.status === '접수');
     const hasInProgressCounseling = counselingRecords.some((c) => c.status === '진행중');
     const expectedMinCredits = (grade - 1) * 24;
-    const isLowAcademic = (gradedCredits > 0 && gpa < 2.7) || (grade >= 2 && creditsEarned < expectedMinCredits * 0.7);
+    const isLowAcademic =
+      (gradedCredits > 0 && gpa < 2.7) || (grade >= 2 && creditsEarned < expectedMinCredits * 0.7);
     const status: Student['status'] = hasOpenRequest
       ? 'Request'
       : isLowAcademic
@@ -376,8 +568,10 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
     const lastConsultation = counselingRecords[0]?.requestedDate || null;
     const careerGoal = profile?.careerGoal || '진로 탐색 중';
 
-    // Derive representative academic indicator scores from real GPA & credit ratio
-    const gpaRatio = gradedCredits > 0 ? clamp((gpa / 4.5) * 100, 45, 99) : clamp(78 + deterministicOffset(studentNo, 10), 65, 95);
+    const gpaRatio =
+      gradedCredits > 0
+        ? clamp((gpa / 4.5) * 100, 45, 99)
+        : clamp(78 + deterministicOffset(studentNo, 10), 65, 95);
     const baseScore = Math.round(gpaRatio);
     const attendance = clamp(Math.round(baseScore + 6 + deterministicOffset(`${studentNo}-att`, 5)), 65, 100);
     const midtermScore = clamp(baseScore + deterministicOffset(`${studentNo}-mid`, 7), 45, 100);
@@ -390,7 +584,7 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
       100
     );
     const socialScore = clamp(
-      Math.round(72 + (counselingRecords.length * 5) + deterministicOffset(`${studentNo}-soc`, 12)),
+      Math.round(72 + counselingRecords.length * 5 + deterministicOffset(`${studentNo}-soc`, 12)),
       45,
       100
     );
@@ -401,11 +595,12 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
 
     const analysisParts = [
       `${department} ${grade}학년 (${enrollmentStatus}) · 이수 ${creditsEarned}학점 / 수강 중 ${takingCredits}학점 (목표 ${totalCredits}학점).`,
-      gradedCredits > 0 ? `누적 평점 ${gpa.toFixed(2)}/4.5.` : '신입생/초기 학기로 아직 산출된 평점이 없습니다.',
+      gradedCredits > 0 ? `누적 평점 ${gpa.toFixed(2)}/4.5.` : '초기 학기로 아직 산출된 평점이 없습니다.',
       `모듈 현황: 이수 완료 ${completedModulesCount}건, 진행 중 ${inProgressModulesCount}건 (주력: ${moduleName}).`,
       profile?.careerGoal ? `희망 진로: ${profile.careerGoal}.` : '',
       curriculumPlans.length > 0 ? `자기설계 교육과정안 ${curriculumPlans.length}건 저장됨.` : '',
       appliedCartCount > 0 ? `모듈 신청 ${appliedCartCount}건 접수됨.` : '',
+      facultyReviews.length > 0 ? `교수 검토 이력 ${facultyReviews.length}건.` : '',
     ].filter(Boolean);
 
     const topics: string[] = [];
@@ -413,10 +608,94 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
       const req = counselingRecords.find((c) => c.status === '접수');
       if (req) topics.push(`학생 상담 요청: ${req.title}`);
     }
+    if (hasStaleReview) topics.push('학사·목표 변경에 따른 기존 검토 재확인(stale)');
     if (profile?.careerGoal) topics.push(`진로 연계 모듈 설계 (${profile.careerGoal})`);
     if (inProgressModulesCount > 0) topics.push(`${moduleName} 잔여 교과목 이수 계획`);
     if (curriculumPlans.length > 0) topics.push(`학생 설계안 검토 (${curriculumPlans[0].planName})`);
     if (topics.length === 0) topics.push('학기별 수강 계획 및 전공 모듈 탐색');
+
+    // Missing/Unverified academic rules notice (T3-P01 & T3-P05)
+    const missingRulesNotice = [
+      '차기 학기 개설 여부 및 분반 시간표 충돌 여부는 학사포털에서 별도 확인 필요',
+      '선수과목 이수 조건 및 다중 모듈 간 중복·대체 학점 인정 여부는 학과 규정 확인 필요',
+      '본 화면의 계산은 학습설계 지원용이며 대학 공식 졸업사정·수강신청 결과가 아님',
+    ];
+
+    // Unified Longitudinal Timeline (UI08)
+    const timeline: TimelineEvent[] = [];
+    for (const pl of curriculumPlans) {
+      timeline.push({
+        id: `plan-${pl.id}`,
+        date: (pl.updatedAt || pl.createdAt || '').slice(0, 10) || '최근',
+        kind: 'plan',
+        actor: '학생',
+        title: `교육과정 설계안 저장: ${pl.planName}`,
+        detail: `${pl.degreeType} · ${pl.totalCredits}학점 (${pl.tracks.length}개 트랙)`,
+        statusLabel: '초안',
+      });
+    }
+    for (const rec of aiRecommendations) {
+      const mdCount = rec.recommendations?.microDegrees?.length || 0;
+      timeline.push({
+        id: `prop-${rec.id}`,
+        date: (rec.createdAt || '').slice(0, 10) || '최근',
+        kind: 'proposal',
+        actor: 'AI',
+        title: `AI 상담 제안 생성 (${rec.recommendations?.source || 'AI'})`,
+        detail: `모듈 제안 ${mdCount}건 · 성찰 입력 ${rec.recommendations?.reflectionInputUsed ? '포함' : '미포함'}`,
+        statusLabel: '원제안',
+        snapshotRev: rec.recommendations?.snapshotRev,
+      });
+    }
+    for (const rv of facultyReviews) {
+      timeline.push({
+        id: `rev-${rv.id}`,
+        date: (rv.createdAt || '').slice(0, 10) || '최근',
+        kind: 'review',
+        actor: '교수자',
+        title: `교수자 검토 [${DECISION_LABELS[rv.decisionType]}]`,
+        detail: rv.sharedSummary || rv.rationale || '판단 사유 기록됨',
+        statusLabel: rv.effectiveValidity === 'stale' ? '재검토 필요' : rv.isSharedWithStudent ? '학생 공유됨' : '내부 기록',
+        snapshotRev: rv.boundSnapshotRev || undefined,
+        isStale: rv.effectiveValidity === 'stale',
+      });
+    }
+    for (const cr of counselingRecords) {
+      timeline.push({
+        id: `cns-${cr.id}`,
+        date: cr.requestedDate || (cr.createdAt || '').slice(0, 10) || '최근',
+        kind: 'counseling',
+        actor: cr.dataSource === 'student' ? '학생' : '교수자',
+        title: `상담: ${cr.title}`,
+        detail: cr.content,
+        statusLabel: cr.status,
+      });
+    }
+    for (const fu of followUps) {
+      timeline.push({
+        id: `fu-${fu.id}`,
+        date: fu.dueDate || (fu.createdAt || '').slice(0, 10) || '최근',
+        kind: 'followup',
+        actor: fu.ownerRole === 'faculty' ? '교수자' : fu.ownerRole === 'joint' ? '공동' : '학생',
+        title: `합의 후속 과제: ${fu.taskTitle}`,
+        detail: fu.note || (fu.dueDate ? `목표 기한: ${fu.dueDate}` : '이행 점검 중'),
+        statusLabel: FOLLOWUP_LABELS[fu.status],
+      });
+    }
+    for (const rf of reflections) {
+      if (rf.visibleContent) {
+        timeline.push({
+          id: `ref-${rf.id}`,
+          date: (rf.createdAt || '').slice(0, 10) || '최근',
+          kind: 'reflection',
+          actor: '학생',
+          title: '학생 공유 성찰',
+          detail: rf.visibleContent,
+          statusLabel: rf.eligibleForAi ? '교수공유·AI허용' : '교수공유·AI비허용',
+        });
+      }
+    }
+    timeline.sort((a, b) => b.date.localeCompare(a.date));
 
     const cohortPeers = (cohortMap.get(`${department}::${grade}`) || [])
       .filter((peerName) => peerName !== name)
@@ -453,6 +732,14 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
       curriculumPlans,
       cartItems,
       counselingRecords,
+      aiRecommendations,
+      facultyReviews,
+      followUps,
+      reflections,
+      timeline,
+      studentSnapshotRev,
+      hasStaleReview,
+      missingRulesNotice,
       avatarColor: AVATAR_COLORS[deptIdx % AVATAR_COLORS.length],
       analysis: analysisParts.join(' '),
       email: `${studentNo}@tu.ac.kr`,
@@ -472,22 +759,22 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
         academicTrend:
           gradedCredits > 0
             ? `이수 완료 ${creditsEarned}학점 기준 누적 평점 ${gpa.toFixed(2)}/4.5 (${gpa >= 3.8 ? '우수' : gpa >= 3.0 ? '안정' : '지도 필요'}).`
-            : '1학년 1학기 수강 중으로 첫 학기 성적 산출 전입니다.',
+            : '초기 학기 수강 중으로 첫 학기 성적 산출 전입니다.',
         assignmentQuality:
           curriculumPlans.length > 0 || cartItems.length > 0
             ? `학생 직접 입력: 교육과정 설계안 ${curriculumPlans.length}건, 모듈 보관함/신청 ${cartItems.length}건.`
             : profile?.interests
               ? `관심 분야: ${profile.interests}`
-              : '아직 학생 직접 설계안이 등록되지 않았습니다.',
+              : '학생 직접 설계안 미등록 (미작성은 학업 위험이 아닙니다).',
         networkIntimacy: profile?.aptitude
           ? `학생 적성 프로필: ${profile.aptitude}`
           : `${department} ${grade}학년 동기 그룹 (${cohortPeers.length}명 연계).`,
-        overallSentiment: status === 'Warning' ? 'Concern' : gpa >= 3.5 || completedModulesCount > 0 ? 'Positive' : 'Neutral',
+        overallSentiment:
+          status === 'Warning' ? 'Concern' : gpa >= 3.5 || completedModulesCount > 0 ? 'Positive' : 'Neutral',
       },
     };
   });
 
-  // Sort by studentId ascending for predictable order
   students.sort((a, b) => a.studentId.localeCompare(b.studentId));
 
   const tableCounts = {
@@ -501,12 +788,28 @@ export function buildAcademicSnapshotFromRows(rows: RawSupabaseTables): Supabase
     curriculumPlans: rows.curriculumPlans.length,
     cartItems: rows.moduleCart.length,
     counselingRecords: rows.counselingRecords.length,
+    aiRecommendations: rawAiRecs.length,
+    facultyReviews: rawReviews.length,
+    followUps: rawFollowUps.length,
+    reflections: rawReflections.length,
   };
 
   const revisionSeed = JSON.stringify({
     tableCounts,
-    sampleIds: students.slice(0, 5).map((s) => [s.id, s.gpa, s.creditsEarned, s.lastConsultation, s.counselingRecords?.length || 0]),
+    sampleIds: students
+      .slice(0, 5)
+      .map((s) => [
+        s.id,
+        s.gpa,
+        s.creditsEarned,
+        s.lastConsultation,
+        s.counselingRecords?.length || 0,
+        s.facultyReviews?.length || 0,
+        s.followUps?.length || 0,
+      ]),
     counselingTail: rows.counselingRecords.slice(0, 20).map((c) => [c.id, c.status, c.requested_date]),
+    reviewTail: rawReviews.slice(0, 20).map((r) => [r.id, r.decision_type, r.validity]),
+    followUpTail: rawFollowUps.slice(0, 20).map((f) => [f.id, f.status]),
   });
 
   return {
@@ -561,6 +864,10 @@ export async function fetchSupabaseAcademicSnapshot(
     curriculumPlans,
     moduleCart,
     counselingRecords,
+    aiRecommendations,
+    facultyReviews,
+    followUps,
+    reflections,
   ] = await Promise.all([
     fetchAllRows(supabase, 'academic_departments'),
     fetchAllRows(supabase, 'academic_courses'),
@@ -573,11 +880,15 @@ export async function fetchSupabaseAcademicSnapshot(
     fetchAllRows(supabase, 'student_curriculum_plans'),
     fetchAllRows(supabase, 'student_module_cart'),
     fetchAllRows(supabase, 'student_counseling_records'),
+    fetchAllRows(supabase, 'student_ai_recommendations'),
+    fetchAllRows(supabase, 'faculty_reviews'),
+    fetchAllRows(supabase, 'student_follow_ups'),
+    fetchAllRows(supabase, 'student_reflections'),
   ]);
 
   if (students.length === 0) {
     throw new SupabaseDataError(
-      'Supabase의 students 테이블에 학사 데이터가 없습니다. SQL 시드(seed_academic_catalog.sql, seed_students.sql)를 실행하거나 학생용 앱에서 일괄 적재 후 다시 동기화해 주세요.'
+      'Supabase의 students 테이블에 학사 데이터가 없습니다. SQL 시드를 실행한 뒤 다시 동기화해 주세요.'
     );
   }
 
@@ -593,5 +904,9 @@ export async function fetchSupabaseAcademicSnapshot(
     curriculumPlans,
     moduleCart,
     counselingRecords,
+    aiRecommendations,
+    facultyReviews,
+    followUps,
+    reflections,
   });
 }
