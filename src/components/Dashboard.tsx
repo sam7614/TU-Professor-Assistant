@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users,
   MessageSquare,
@@ -8,9 +8,9 @@ import {
   AlertCircle,
   Clock,
   Database,
+  Download,
+  ArrowUpRight,
 } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
-import StatCard from './StatCard';
 import { useStudentData } from '../StudentData';
 import { CounselingRecord, Student } from '../types';
 
@@ -19,14 +19,36 @@ interface DashboardProps {
   onViewAllStudents?: () => void;
 }
 
+const STAGE_COLORS = ['#147c70', '#c7502e', '#6953a4', '#a16a24'];
+
 const Dashboard: React.FC<DashboardProps> = ({ onOpenStudentModal, onViewAllStudents }) => {
-  const { students: STUDENTS, chartData: CHART_DATA, openConfigModal } = useStudentData();
-  const [searchQuery, setSearchQuery] = useState('');
+  const {
+    allStudents: ALL_STUDENTS,
+    students: scopedStudents,
+    activeDepartment,
+    setActiveDepartment,
+    tableCounts,
+    openConfigModal,
+  } = useStudentData();
+  const selectedDept = activeDepartment || 'ALL';
   const [filterMode, setFilterMode] = useState<'all' | 'near-complete' | 'warning' | 'counseling'>('all');
+  const [journeyMode, setJourneyMode] = useState<'dept' | 'grade'>(
+    selectedDept !== 'ALL' ? 'grade' : 'dept'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    setJourneyMode(selectedDept !== 'ALL' ? 'grade' : 'dept');
+  }, [selectedDept]);
+
+  const departments = useMemo(
+    () => Array.from(new Set(ALL_STUDENTS.map((s) => s.department).filter(Boolean))),
+    [ALL_STUDENTS]
+  );
 
   const filteredStudents = useMemo(() => {
-    return STUDENTS.filter((s) => {
-      const q = searchQuery.trim().toLowerCase();
+    const q = searchQuery.trim().toLowerCase();
+    return scopedStudents.filter((s) => {
       const matchesSearch =
         !q ||
         s.name.toLowerCase().includes(q) ||
@@ -39,25 +61,103 @@ const Dashboard: React.FC<DashboardProps> = ({ onOpenStudentModal, onViewAllStud
       if (filterMode === 'counseling') return s.status === 'Request' || s.status === 'Waiting';
       return true;
     });
-  }, [STUDENTS, searchQuery, filterMode]);
+  }, [scopedStudents, searchQuery, filterMode]);
 
   const displayStudents = filteredStudents.slice(0, 8);
 
-  const avgProgress = STUDENTS.length
-    ? Math.round(STUDENTS.reduce((sum, student) => sum + student.progress, 0) / STUDENTS.length)
+  const avgProgress = scopedStudents.length
+    ? Math.round(scopedStudents.reduce((sum, s) => sum + s.progress, 0) / scopedStudents.length)
     : 0;
 
-  const warningCount = STUDENTS.filter(
-    (student) => student.status === 'Warning' || student.progress < 30
+  const avgGpa = useMemo(() => {
+    const graded = scopedStudents.filter((s) => (s.gradedCredits || 0) > 0);
+    if (graded.length === 0) return 0;
+    return Math.round((graded.reduce((sum, s) => sum + s.gpa, 0) / graded.length) * 100) / 100;
+  }, [scopedStudents]);
+
+  const completedModulesTotal = useMemo(
+    () =>
+      scopedStudents.reduce(
+        (sum, s) =>
+          sum + (s.moduleProgressList || []).filter((m) => m.status === 'completed').length,
+        0
+      ),
+    [scopedStudents]
+  );
+
+  const warningCount = scopedStudents.filter(
+    (s) => s.status === 'Warning' || s.progress < 30
   ).length;
 
-  const pendingCounselingStudents = STUDENTS.filter(
-    (student) => student.status === 'Request' || student.status === 'Waiting'
+  const pendingCounselingStudents = scopedStudents.filter(
+    (s) => s.status === 'Request' || s.status === 'Waiting'
   ).length;
+
+  // Journey stage breakdown (by department or by grade)
+  const journeyStages = useMemo(() => {
+    if (journeyMode === 'dept') {
+      return departments.map((dept, idx) => {
+        const list = ALL_STUDENTS.filter((s) => s.department === dept);
+        const rate = list.length
+          ? Math.round(list.reduce((sum, s) => sum + s.progress, 0) / list.length)
+          : 0;
+        const graded = list.filter((s) => (s.gradedCredits || 0) > 0);
+        const deptGpa = graded.length
+          ? (graded.reduce((sum, s) => sum + s.gpa, 0) / graded.length).toFixed(2)
+          : '-';
+        return {
+          key: dept,
+          label: dept,
+          rate,
+          count: list.length,
+          meta: `${list.length}명 · 평균 GPA ${deptGpa}`,
+          color: STAGE_COLORS[idx % STAGE_COLORS.length],
+          clickableDept: dept,
+        };
+      });
+    }
+    return [1, 2, 3, 4].map((grade, idx) => {
+      const list = scopedStudents.filter((s) => s.grade === grade);
+      const rate = list.length
+        ? Math.round(list.reduce((sum, s) => sum + s.progress, 0) / list.length)
+        : 0;
+      const avgCredits = list.length
+        ? Math.round(list.reduce((sum, s) => sum + s.creditsEarned, 0) / list.length)
+        : 0;
+      return {
+        key: `grade-${grade}`,
+        label: `${grade}학년`,
+        rate,
+        count: list.length,
+        meta: `${list.length}명 · 평균 이수 ${avgCredits}학점`,
+        color: STAGE_COLORS[idx % STAGE_COLORS.length],
+        clickableDept: null as string | null,
+      };
+    });
+  }, [journeyMode, departments, ALL_STUDENTS, scopedStudents]);
+
+  // Stacked vertical chart columns (Grade 1~4 stacked by progress tier)
+  const chartColumns = useMemo(() => {
+    const cols = [1, 2, 3, 4].map((grade) => {
+      const list = scopedStudents.filter((s) => s.grade === grade);
+      const completed = list.filter((s) => s.progress >= 70).length;
+      const active = list.filter((s) => s.progress >= 30 && s.progress < 70).length;
+      const initial = list.filter((s) => s.progress < 30).length;
+      return {
+        label: `${grade}학년`,
+        total: list.length,
+        completed,
+        active,
+        initial,
+      };
+    });
+    const maxTotal = Math.max(1, ...cols.map((c) => c.total));
+    return { cols, maxTotal };
+  }, [scopedStudents]);
 
   const recentCounseling = useMemo(() => {
     const items: { record: CounselingRecord; student: Student }[] = [];
-    for (const student of STUDENTS) {
+    for (const student of scopedStudents) {
       for (const record of student.counselingRecords || []) {
         items.push({ record, student });
       }
@@ -69,26 +169,40 @@ const Dashboard: React.FC<DashboardProps> = ({ onOpenStudentModal, onViewAllStud
       if (diff !== 0) return diff;
       return (b.record.requestedDate || '').localeCompare(a.record.requestedDate || '');
     });
-    return items.slice(0, 5);
-  }, [STUDENTS]);
+    return items.slice(0, 6);
+  }, [scopedStudents]);
 
-  if (STUDENTS.length === 0) {
+  const handleQuickCsv = () => {
+    const headers = ['학번', '이름', '학과', '학년', '주력모듈', '모듈진도(%)', '이수학점', '평점', '상태'];
+    const esc = (v: unknown) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+    const rows = scopedStudents.map((s) =>
+      [s.studentId, s.name, s.department, s.grade, s.module, s.progress, s.creditsEarned, s.gpa, s.status]
+        .map(esc)
+        .join(',')
+    );
+    const blob = new Blob(['\uFEFF' + [headers.map(esc).join(','), ...rows].join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tu-dashboard-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (ALL_STUDENTS.length === 0) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center shadow-sm">
-        <div className="mx-auto w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-4">
-          <Database size={28} />
+      <div className="lc-panel p-10 text-center">
+        <div className="mx-auto w-14 h-14 rounded-full bg-[#e3f5f1] text-[#0d645b] border border-[#bce4dc] flex items-center justify-center mb-4">
+          <Database size={26} />
         </div>
-        <h2 className="text-xl font-bold text-slate-900">Supabase 학사 데이터를 연결해 주세요</h2>
-        <p className="text-sm text-slate-600 mt-2 max-w-lg mx-auto leading-relaxed">
-          기존 구글시트 연동이 제거되고 Supabase 학사 DB 연동으로 전환되었습니다. 상단{' '}
-          <strong>[Supabase 연결 설정]</strong>에서 Project URL과 Anon/Publishable Key를 입력하면
+        <h2 className="text-xl font-extrabold text-[var(--text)]">Supabase 학사 데이터를 연결해 주세요</h2>
+        <p className="text-sm text-[var(--muted)] mt-2 max-w-lg mx-auto leading-relaxed">
+          상단 <strong>[Supabase 연결]</strong> 버튼에서 Project URL과 Publishable Key를 입력하면
           학생 학적·수강내역·모듈 이수·상담 기록이 즉시 표시됩니다.
         </p>
-        <button
-          type="button"
-          onClick={openConfigModal}
-          className="mt-6 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow-md transition"
-        >
+        <button type="button" onClick={openConfigModal} className="lc-btn lc-btn-accent mt-6 px-6 py-2.5">
           Supabase 연결 설정 열기
         </button>
       </div>
@@ -96,196 +210,428 @@ const Dashboard: React.FC<DashboardProps> = ({ onOpenStudentModal, onViewAllStud
   }
 
   return (
-    <>
-      {/* Header */}
-      <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-6">
+    <div className="space-y-5 animate-[fadeIn_0.3s_ease-out]">
+      {/* Page Heading & Quick Scope Tools */}
+      <div className="lc-page-heading">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">지도 학생 학사 · 모듈 현황</h2>
-          <p className="text-gray-500 mt-1 text-sm">
-            Supabase 학사 DB 연동 · 총 {STUDENTS.length}명 ({CHART_DATA.length}개 학과)
+          <p className="lc-kicker">
+            동명대학교 {selectedDept === 'ALL' ? '전체 학과 통합' : selectedDept} · 2026-1학기
+          </p>
+          <h1 className="lc-title">
+            {selectedDept === 'ALL' ? '교수자 운영 대시보드' : `${selectedDept} 운영 대시보드`}
+          </h1>
+          <p className="lc-subtitle">
+            Supabase 학사 DB 실시간 연동 · 지도 학생 {scopedStudents.length}명 · 수강내역{' '}
+            {(tableCounts?.enrollments ?? 0).toLocaleString()}건 · 모듈 {tableCounts?.modules ?? 0}개
           </p>
         </div>
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <div className="relative w-full md:w-72 group">
-            <input
-              type="text"
-              placeholder="이름, 학번, 학과, 모듈 검색"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none transition-all shadow-sm group-hover:shadow-md"
-            />
-            <Search className="w-5 h-5 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2 group-hover:text-blue-500 transition-colors" />
-          </div>
-        </div>
-      </header>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <StatCard
-          metric={{
-            label: '총 지도 학생',
-            value: STUDENTS.length,
-            unit: '명',
-            trend: `${CHART_DATA.length}개 학과 연동`,
-            colorClass: 'bg-blue-50 text-blue-600',
-            icon: <Users size={24} />,
-          }}
-        />
-        <StatCard
-          metric={{
-            label: '평균 주력모듈 이수율',
-            value: avgProgress,
-            unit: '%',
-            trend: 'Supabase 모듈 이수 기준',
-            colorClass: 'bg-green-50 text-green-600',
-            icon: <TrendingUp size={24} />,
-          }}
-        />
-        <StatCard
-          metric={{
-            label: '집중 관리 대상',
-            value: warningCount,
-            unit: '명',
-            trend: '평점/이수 진도 점검 필요',
-            colorClass: 'bg-red-50 text-red-600',
-            icon: <AlertCircle size={24} />,
-          }}
-        />
-        <StatCard
-          metric={{
-            label: '상담 접수 · 진행중',
-            value: pendingCounselingStudents,
-            unit: '명',
-            trend: '학생 상담 신청 및 진행 건',
-            colorClass: 'bg-purple-50 text-purple-600',
-            icon: <Clock size={24} />,
-          }}
-        />
+        <div className="grid grid-cols-[minmax(150px,1fr)_auto_auto] items-center gap-2 p-2.5 rounded-[18px] border border-[var(--glass-edge)] bg-[#fff7eb]/70 min-w-[280px] max-w-full">
+          <label className="col-span-3 text-[11px] font-extrabold text-[var(--muted)] ml-1">
+            담당 학과 전환 · 빠른 내보내기
+          </label>
+          <select
+            aria-label="대시보드 학과 필터"
+            value={selectedDept}
+            onChange={(e) => setActiveDepartment(e.target.value)}
+            className="lc-select h-10 px-3 font-semibold"
+          >
+            <option value="ALL">전체 학과 ({ALL_STUDENTS.length}명)</option>
+            {departments.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleQuickCsv}
+            className="lc-btn lc-btn-secondary h-10 w-10 p-0"
+            title="CSV 다운로드"
+            aria-label="CSV 다운로드"
+          >
+            <Download size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={onViewAllStudents}
+            className="lc-btn h-10 px-4 whitespace-nowrap"
+          >
+            전체 명단
+            <ArrowUpRight size={14} />
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        {/* Student Table */}
-        <div className="xl:col-span-2 bg-white rounded-2xl shadow-sm border border-gray-100 flex flex-col overflow-hidden">
-          <div className="p-6 border-b border-gray-100 flex flex-wrap justify-between items-center gap-3 bg-white">
-            <h3 className="font-bold text-lg text-gray-900">학생별 모듈 이수 현황</h3>
-            <div className="flex gap-2">
+      {/* 3-Column Operations Overview */}
+      <section className="grid grid-cols-1 xl:grid-cols-[1.12fr_1fr_1.06fr] gap-4">
+        {/* Col 1: 2x2 Summary KPI Grid (Hero Teal + 3 Warm Glass Tiles) */}
+        <div className="lc-panel p-2.5 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setFilterMode('all')}
+            className={`lc-stat lc-stat-hero ${filterMode === 'all' ? 'is-active' : ''}`}
+          >
+            <span className="flex items-center gap-2 text-xs font-extrabold text-white/90">
+              <span className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center">
+                <Users size={15} />
+              </span>
+              총 지도 학생
+            </span>
+            <strong className="text-[clamp(26px,2.4vw,38px)] font-extrabold leading-none tracking-tight">
+              {scopedStudents.length}
+              <small className="text-sm font-bold ml-1 opacity-85">명</small>
+            </strong>
+            <span className="text-[11px] text-white/80">
+              {selectedDept === 'ALL' ? `${departments.length}개 학과 전체` : selectedDept}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterMode(filterMode === 'near-complete' ? 'all' : 'near-complete')}
+            className={`lc-stat ${filterMode === 'near-complete' ? 'is-active' : ''}`}
+          >
+            <span className="flex items-center gap-2 text-xs font-extrabold text-[var(--muted)]">
+              <span className="w-7 h-7 rounded-full bg-[#e5f7ef] text-[#148565] flex items-center justify-center">
+                <TrendingUp size={15} />
+              </span>
+              평균 모듈 이수율
+            </span>
+            <strong className="text-[clamp(26px,2.4vw,38px)] font-extrabold leading-none tracking-tight text-[var(--text)]">
+              {avgProgress}
+              <small className="text-sm font-bold ml-0.5 text-[var(--muted)]">%</small>
+            </strong>
+            <div className="flex items-center gap-2">
+              <div className="lc-progress flex-1">
+                <span style={{ width: `${avgProgress}%`, background: '#148565' }} />
+              </div>
+              <small className="text-[10.5px] font-bold text-[var(--muted)]">70%+ 보기</small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterMode(filterMode === 'warning' ? 'all' : 'warning')}
+            className={`lc-stat ${filterMode === 'warning' ? 'is-active' : ''}`}
+          >
+            <span className="flex items-center gap-2 text-xs font-extrabold text-[var(--muted)]">
+              <span className="w-7 h-7 rounded-full bg-[#ffe9ed] text-[#b92e3e] flex items-center justify-center">
+                <AlertCircle size={15} />
+              </span>
+              집중 관리 대상
+            </span>
+            <strong className="text-[clamp(26px,2.4vw,38px)] font-extrabold leading-none tracking-tight text-[#b92e3e]">
+              {warningCount}
+              <small className="text-sm font-bold ml-1 text-[var(--muted)]">명</small>
+            </strong>
+            <span className="text-[11px] text-[var(--muted)]">평점·진도 점검 필요</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFilterMode(filterMode === 'counseling' ? 'all' : 'counseling')}
+            className={`lc-stat ${filterMode === 'counseling' ? 'is-active' : ''}`}
+          >
+            <span className="flex items-center gap-2 text-xs font-extrabold text-[var(--muted)]">
+              <span className="w-7 h-7 rounded-full bg-[#fff3d7] text-[#c7502e] flex items-center justify-center">
+                <Clock size={15} />
+              </span>
+              상담 접수 · 진행
+            </span>
+            <strong className="text-[clamp(26px,2.4vw,38px)] font-extrabold leading-none tracking-tight text-[#c7502e]">
+              {pendingCounselingStudents}
+              <small className="text-sm font-bold ml-1 text-[var(--muted)]">명</small>
+            </strong>
+            <span className="text-[11px] text-[var(--muted)]">클릭하여 대상 필터</span>
+          </button>
+        </div>
+
+        {/* Col 2: Academic Stage / Module Progress Journey Panel */}
+        <div className="lc-panel flex flex-col overflow-hidden">
+          <div className="lc-panel-header py-3.5">
+            <div>
+              <h2 className="lc-panel-title">이수 단계 · 학과별 진도</h2>
+              <p className="lc-panel-subtitle">항목 클릭 시 해당 범위로 전환</p>
+            </div>
+            <div className="lc-segment">
+              <button
+                type="button"
+                onClick={() => setJourneyMode('dept')}
+                className={`lc-segment-btn ${journeyMode === 'dept' ? 'is-active' : ''}`}
+              >
+                학과별
+              </button>
+              <button
+                type="button"
+                onClick={() => setJourneyMode('grade')}
+                className={`lc-segment-btn ${journeyMode === 'grade' ? 'is-active' : ''}`}
+              >
+                학년별
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3 space-y-2 flex-1">
+            {journeyStages.map((stage) => (
+              <button
+                key={stage.key}
+                type="button"
+                onClick={() => {
+                  if (stage.clickableDept) {
+                    setActiveDepartment(
+                      selectedDept === stage.clickableDept ? 'ALL' : stage.clickableDept
+                    );
+                  }
+                }}
+                className={`w-full text-left p-2.5 rounded-xl transition border ${
+                  stage.clickableDept && selectedDept === stage.clickableDept
+                    ? 'bg-[#fffdfa] border-[var(--primary)] shadow-sm'
+                    : 'bg-[#fffaf3]/60 border-transparent hover:bg-[#fffdfa] hover:border-[var(--line)]'
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-2 mb-1">
+                  <span className="text-[13px] font-extrabold text-[var(--text)] truncate">
+                    {stage.label}
+                  </span>
+                  <span className="text-base font-extrabold shrink-0" style={{ color: stage.color }}>
+                    {stage.rate}%
+                  </span>
+                </div>
+                <div className="lc-progress h-[6px]">
+                  <span style={{ width: `${stage.rate}%`, background: stage.color }} />
+                </div>
+                <p className="text-[11px] text-[var(--muted)] mt-1">{stage.meta}</p>
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 px-4 py-3 border-t border-[var(--line)] bg-[#fffaf3]/40">
+            <div>
+              <span className="block text-[11px] font-extrabold text-[var(--muted)]">평균 누적 평점</span>
+              <strong className="text-sm font-extrabold text-[var(--text)]">
+                {avgGpa > 0 ? `${avgGpa.toFixed(2)} / 4.50` : '미산출'}
+              </strong>
+            </div>
+            <div>
+              <span className="block text-[11px] font-extrabold text-[var(--muted)]">모듈 이수 완료</span>
+              <strong className="text-sm font-extrabold text-[#0d645b]">
+                {completedModulesTotal}건
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        {/* Col 3: Warm Stacked Column Distribution Panel */}
+        <div className="lc-panel flex flex-col">
+          <div className="lc-panel-header py-3.5">
+            <div>
+              <h2 className="lc-panel-title">학년별 모듈 이수 분포</h2>
+              <p className="lc-panel-subtitle">진도 구간별 학생 수 누적</p>
+            </div>
+          </div>
+
+          <div className="flex-1 flex flex-col gap-3 m-2.5 p-3.5 rounded-[15px] bg-[#fffaf3]/65">
+            <div className="flex flex-wrap justify-end gap-3 text-[11px] font-semibold text-[var(--muted)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[3px] bg-[#147c70]" />
+                우수 (70%+)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-[3px] bg-[#c7502e]" />
+                진행중 (30~69%)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-[3px]"
+                  style={{
+                    background:
+                      'repeating-linear-gradient(135deg, #d3b295 0 3px, #edd9c5 3px 6px)',
+                  }}
+                />
+                초기 (30% 미만)
+              </span>
+            </div>
+
+            <div className="flex-1 grid grid-cols-4 gap-3 items-end min-h-[168px] pt-3 px-2 border-b border-[var(--line)]">
+              {chartColumns.cols.map((col, idx) => {
+                const hCompleted = Math.round((col.completed / chartColumns.maxTotal) * 140);
+                const hActive = Math.round((col.active / chartColumns.maxTotal) * 140);
+                const hInitial = Math.round((col.initial / chartColumns.maxTotal) * 140);
+                return (
+                  <div key={col.label} className="flex flex-col items-center gap-1.5">
+                    <span className="text-[11px] font-extrabold text-[var(--muted)]">
+                      {col.total}명
+                    </span>
+                    <div
+                      className="lc-bar-rise w-8 sm:w-9 rounded-t-lg overflow-hidden flex flex-col justify-end shadow-sm"
+                      style={{ animationDelay: `${idx * 65}ms` }}
+                      title={`${col.label}: 우수 ${col.completed}명, 진행 ${col.active}명, 초기 ${col.initial}명`}
+                    >
+                      {hInitial > 0 && (
+                        <div
+                          style={{
+                            height: `${Math.max(6, hInitial)}px`,
+                            background:
+                              'repeating-linear-gradient(135deg, #d3b295 0 3px, #edd9c5 3px 6px)',
+                          }}
+                        />
+                      )}
+                      {hActive > 0 && (
+                        <div
+                          style={{ height: `${Math.max(6, hActive)}px`, background: '#c7502e' }}
+                        />
+                      )}
+                      {hCompleted > 0 && (
+                        <div
+                          style={{ height: `${Math.max(6, hCompleted)}px`, background: '#147c70' }}
+                        />
+                      )}
+                    </div>
+                    <span className="text-xs font-bold text-[var(--text)] pb-1">{col.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-between items-center text-[11px] text-[var(--muted)]">
+              <span>전체 {scopedStudents.length}명 기준</span>
+              <span className="font-bold text-[#0d645b]">
+                70%+ 우수 {scopedStudents.filter((s) => s.progress >= 70).length}명
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Bottom 2-Column Operations Workspace: Student Table + Counseling Worklist */}
+      <section className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+        {/* Left: Operations Student Table */}
+        <div className="xl:col-span-2 lc-panel overflow-hidden flex flex-col">
+          <div className="lc-panel-header">
+            <div>
+              <h2 className="lc-panel-title">학생별 모듈 이수 현황</h2>
+              <p className="lc-panel-subtitle">
+                행 클릭 시 수강 교과목·자기설계안·실시간 상담 기록 모달이 열립니다
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="이름·학번 검색"
+                  className="lc-input pl-8 pr-3 py-1.5 w-44"
+                />
+                <Search
+                  size={14}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)]"
+                />
+              </div>
               <select
                 aria-label="학생 현황 필터"
                 value={filterMode}
                 onChange={(e) => setFilterMode(e.target.value as typeof filterMode)}
-                className="text-sm border border-gray-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-gray-50"
+                className="lc-select py-1.5 px-3 font-semibold"
               >
-                <option value="all">전체 보기 ({STUDENTS.length})</option>
-                <option value="near-complete">이수 완료 임박 (70%+)</option>
-                <option value="warning">집중 관리 필요</option>
-                <option value="counseling">상담 요청 · 진행중</option>
+                <option value="all">전체 보기</option>
+                <option value="near-complete">우수 (70%+)</option>
+                <option value="warning">집중 관리</option>
+                <option value="counseling">상담 요청·진행</option>
               </select>
             </div>
           </div>
+
           <div className="overflow-x-auto flex-1 custom-scrollbar">
-            <table className="w-full text-left border-collapse">
-              <thead className="bg-gray-50/50 text-gray-500 text-xs uppercase tracking-wider">
+            <table className="lc-table">
+              <thead>
                 <tr>
-                  <th className="p-4 font-semibold pl-6">이름/학번</th>
-                  <th className="p-4 font-semibold">학과 · 학년</th>
-                  <th className="p-4 font-semibold">주력 모듈</th>
-                  <th className="p-4 font-semibold">이수 진행률</th>
-                  <th className="p-4 font-semibold">최근 상담</th>
-                  <th className="p-4 font-semibold">상태</th>
-                  <th className="p-4 font-semibold text-center pr-6">상세</th>
+                  <th className="pl-5">학생 / 학번</th>
+                  <th>학과 · 학년</th>
+                  <th>주력 모듈</th>
+                  <th>모듈 진도</th>
+                  <th>최근 상담</th>
+                  <th>상태</th>
+                  <th className="text-center pr-5">열기</th>
                 </tr>
               </thead>
-              <tbody className="text-sm divide-y divide-gray-50">
+              <tbody>
                 {displayStudents.map((student) => (
                   <tr
                     key={student.id}
-                    className="hover:bg-blue-50/50 transition cursor-pointer group"
+                    className="cursor-pointer group"
                     onClick={() => onOpenStudentModal(student)}
                   >
-                    <td className="p-4 pl-6">
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-10 h-10 rounded-full ${student.avatarColor} flex items-center justify-center text-xs font-bold text-gray-700 shadow-sm group-hover:shadow transition-all shrink-0`}
-                        >
+                    <td className="pl-5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-full bg-[#e3f5f1] border border-[#bce4dc] text-[#0d645b] flex items-center justify-center text-xs font-extrabold shrink-0">
                           {student.name.charAt(0)}
                         </div>
                         <div>
-                          <div className="font-bold text-gray-900">{student.name}</div>
-                          <div className="text-xs text-gray-500 font-mono">{student.studentId}</div>
+                          <div className="font-extrabold text-[var(--text)] group-hover:text-[#0d645b] transition-colors">
+                            {student.name}
+                          </div>
+                          <div className="text-[11px] text-[var(--muted)] font-mono">
+                            {student.studentId}
+                          </div>
                         </div>
                       </div>
                     </td>
-                    <td className="p-4">
-                      <div className="text-xs font-semibold text-gray-800">{student.department}</div>
-                      <div className="text-[11px] text-gray-500">
+                    <td>
+                      <div className="text-xs font-bold text-[var(--text)]">{student.department}</div>
+                      <div className="text-[11px] text-[var(--muted)]">
                         {student.grade}학년 · GPA {student.gradedCredits ? student.gpa.toFixed(2) : '-'}
                       </div>
                     </td>
-                    <td className="p-4">
-                      <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-100">
-                        {student.module}
-                      </span>
+                    <td>
+                      <span className="lc-badge lc-badge-teal">{student.module}</span>
                     </td>
-                    <td className="p-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-20 bg-gray-100 rounded-full h-2 overflow-hidden">
-                          <div
-                            className={`h-2 rounded-full ${
-                              student.progress < 30
-                                ? 'bg-red-500'
-                                : student.progress < 60
-                                  ? 'bg-amber-500'
-                                  : 'bg-blue-600'
-                            }`}
-                            style={{ width: `${student.progress}%` }}
-                          ></div>
+                    <td>
+                      <div className="flex items-center gap-2.5 min-w-[116px]">
+                        <div className="lc-progress flex-1 h-[7px]">
+                          <span
+                            style={{
+                              width: `${student.progress}%`,
+                              background:
+                                student.progress < 30
+                                  ? '#b92e3e'
+                                  : student.progress < 65
+                                    ? '#c7502e'
+                                    : '#147c70',
+                            }}
+                          />
                         </div>
-                        <span
-                          className={`text-xs font-medium ${
-                            student.progress < 30 ? 'text-red-600' : 'text-gray-600'
-                          }`}
-                        >
+                        <span className="text-xs font-extrabold w-8 text-right text-[var(--text)]">
                           {student.progress}%
                         </span>
                       </div>
                     </td>
-                    <td className="p-4 text-gray-500 text-xs">{student.lastConsultation || '-'}</td>
-                    <td className="p-4">
+                    <td className="text-xs text-[var(--muted)]">{student.lastConsultation || '-'}</td>
+                    <td>
                       {student.status === 'Good' && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-green-600"></span> 양호
-                        </span>
+                        <span className="lc-badge lc-badge-success">양호</span>
                       )}
                       {student.status === 'Warning' && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 border border-red-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-red-600"></span> 상담필요
-                        </span>
+                        <span className="lc-badge lc-badge-danger">상담필요</span>
                       )}
                       {student.status === 'Waiting' && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 border border-blue-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-600"></span> 상담진행
-                        </span>
+                        <span className="lc-badge lc-badge-teal">상담진행</span>
                       )}
                       {student.status === 'Request' && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-600"></span> 상담요청
-                        </span>
+                        <span className="lc-badge lc-badge-warning">상담요청</span>
                       )}
                     </td>
-                    <td className="p-4 pr-6 text-center">
-                      <button
-                        type="button"
-                        aria-label={`${student.name} 상세 보기`}
-                        className="text-gray-400 hover:text-blue-600 hover:bg-blue-50 p-2 rounded-lg transition-all"
-                      >
-                        <ChevronRight size={18} />
-                      </button>
+                    <td className="pr-5 text-center">
+                      <span className="inline-flex p-1.5 rounded-full text-[var(--muted)] group-hover:bg-[var(--primary-soft)] group-hover:text-[var(--primary)] transition">
+                        <ChevronRight size={16} />
+                      </span>
                     </td>
                   </tr>
                 ))}
                 {displayStudents.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="p-10 text-center text-gray-500 text-sm">
+                    <td colSpan={7} className="p-10 text-center text-[var(--muted)] text-sm">
                       조건에 해당하는 학생이 없습니다.
                     </td>
                   </tr>
@@ -293,100 +639,84 @@ const Dashboard: React.FC<DashboardProps> = ({ onOpenStudentModal, onViewAllStud
               </tbody>
             </table>
           </div>
-          <div className="p-4 border-t border-gray-100 text-center bg-gray-50/50">
+
+          <div className="p-3.5 border-t border-[var(--line)] bg-[#fffaf3]/40 text-center">
             <button
               type="button"
               onClick={onViewAllStudents}
-              className="text-sm text-gray-600 hover:text-blue-600 font-medium transition-colors"
+              className="text-xs font-extrabold text-[var(--primary)] hover:text-[#147c70] transition"
             >
               전체 학생 명단 보기 ({filteredStudents.length}명) →
             </button>
           </div>
         </div>
 
-        {/* Right Side Widgets */}
-        <div className="flex flex-col gap-6">
-          {/* Department Distribution Chart */}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-            <h3 className="font-bold text-gray-900 mb-6">학과별 학생 분포</h3>
-            <div className="h-48 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={CHART_DATA}>
-                  <XAxis
-                    dataKey="name"
-                    fontSize={11}
-                    tickLine={false}
-                    axisLine={false}
-                    interval={0}
-                    tick={{ fill: '#6b7280' }}
-                  />
-                  <YAxis hide />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: 'none',
-                      boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
-                    }}
-                    cursor={{ fill: 'transparent' }}
-                  />
-                  <Bar dataKey="count" name="학생 수" radius={[4, 4, 0, 0]} barSize={36}>
-                    {CHART_DATA.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.fill} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+        {/* Right: Live Counseling Worklist */}
+        <div className="lc-panel flex flex-col overflow-hidden">
+          <div className="lc-panel-header">
+            <div>
+              <h2 className="lc-panel-title">상담 요청 · 지도 워크리스트</h2>
+              <p className="lc-panel-subtitle">Supabase 실시간 상담 큐</p>
             </div>
+            <span className="lc-badge lc-badge-teal">{recentCounseling.length}건</span>
           </div>
 
-          {/* Live Counseling Requests Widget */}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex-1 flex flex-col">
-            <div className="flex justify-between items-center mb-5">
-              <h3 className="font-bold text-gray-900">최근 상담 신청 · 기록</h3>
-              <span className="text-xs text-gray-400">Supabase 실시간</span>
-            </div>
+          <div className="p-3.5 space-y-2.5 flex-1 overflow-y-auto custom-scrollbar">
             {recentCounseling.length === 0 ? (
-              <p className="text-xs text-gray-400 py-6 text-center">등록된 상담 이력이 없습니다.</p>
+              <p className="text-xs text-[var(--muted)] py-8 text-center">등록된 상담 이력이 없습니다.</p>
             ) : (
-              <ul className="space-y-4 flex-1">
-                {recentCounseling.map(({ record, student }) => (
-                  <li
-                    key={record.id}
-                    onClick={() => onOpenStudentModal(student)}
-                    className="flex gap-3 group cursor-pointer p-2 -mx-2 rounded-xl hover:bg-blue-50/50 transition"
+              recentCounseling.map(({ record, student }) => (
+                <button
+                  key={record.id}
+                  type="button"
+                  onClick={() => onOpenStudentModal(student)}
+                  className="w-full text-left p-3 rounded-[14px] bg-[#fffaf3]/85 border border-[var(--line)] hover:border-[var(--primary)] hover:bg-[#fffdfa] transition flex gap-3 items-start"
+                >
+                  <div
+                    className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                      record.status === '접수'
+                        ? 'bg-[#fff3d7] text-[#a16a24]'
+                        : record.status === '진행중'
+                          ? 'bg-[#e3f5f1] text-[#0d645b]'
+                          : 'bg-[#e5f7ef] text-[#0f6848]'
+                    }`}
                   >
-                    <div
-                      className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${
-                        record.status === '접수'
-                          ? 'bg-amber-100 text-amber-700'
-                          : record.status === '진행중'
-                            ? 'bg-blue-100 text-blue-600'
-                            : 'bg-emerald-100 text-emerald-700'
-                      }`}
-                    >
-                      <MessageSquare size={16} />
+                    <MessageSquare size={14} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="text-xs font-extrabold text-[var(--text)] truncate">
+                        {student.name} · {student.department}
+                      </strong>
+                      <span
+                        className={`lc-badge text-[10px] py-0.5 px-2 shrink-0 ${
+                          record.status === '접수'
+                            ? 'lc-badge-warning'
+                            : record.status === '진행중'
+                              ? 'lc-badge-teal'
+                              : 'lc-badge-success'
+                        }`}
+                      >
+                        {record.status}
+                      </span>
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex justify-between items-center gap-2">
-                        <p className="text-xs font-bold text-gray-900 truncate">
-                          {student.name} ({student.department})
-                        </p>
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 shrink-0">
-                          {record.status}
-                        </span>
-                      </div>
-                      <p className="text-xs font-medium text-gray-700 truncate mt-0.5">{record.title}</p>
-                      <p className="text-[11px] text-gray-500 mt-0.5 line-clamp-1">{record.content}</p>
-                      <p className="text-[10px] text-gray-400 mt-1">{record.requestedDate}</p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                    <p className="text-xs font-bold text-[var(--text)] truncate mt-1">
+                      {record.title}
+                    </p>
+                    <p className="text-[11px] text-[var(--muted)] line-clamp-1 mt-0.5">
+                      {record.content}
+                    </p>
+                    <span className="block text-[10px] text-[var(--muted)] mt-1">
+                      {record.requestedDate}
+                    </span>
+                  </div>
+                </button>
+              ))
             )}
           </div>
         </div>
-      </div>
-    </>
+      </section>
+    </div>
   );
 };
 

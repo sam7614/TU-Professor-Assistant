@@ -59,17 +59,13 @@ const ConsultationAdvisor: React.FC = () => {
 
   if (STUDENTS.length === 0) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center shadow-sm">
-        <Database className="mx-auto text-emerald-600 mb-3" size={28} />
-        <h3 className="text-lg font-bold text-slate-900">연결된 학생 데이터가 없습니다</h3>
-        <p className="text-sm text-slate-500 mt-1">
-          Supabase 학사 DB를 연결하면 개별 학생 상담 분석 및 학과 네트워크를 확인할 수 있습니다.
+      <div className="lc-panel p-10 text-center">
+        <Database className="mx-auto text-[#0d645b] mb-3" size={28} />
+        <h3 className="text-lg font-extrabold text-[var(--text)]">연결된 학생 데이터가 없습니다</h3>
+        <p className="text-sm text-[var(--muted)] mt-1">
+          Supabase 학사 DB를 연결하면 개별 학생 상담 분석 및 코호트 네트워크를 확인할 수 있습니다.
         </p>
-        <button
-          type="button"
-          onClick={openConfigModal}
-          className="mt-4 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
-        >
+        <button type="button" onClick={openConfigModal} className="lc-btn lc-btn-accent mt-4">
           Supabase 연결 설정
         </button>
       </div>
@@ -88,16 +84,36 @@ const ConsultationAdvisor: React.FC = () => {
   const radarData = [
     { subject: '이수진도', A: selectedStudent.generalProgress, B: 60, fullMark: 100 },
     { subject: '모듈진도', A: selectedStudent.progress, B: 65, fullMark: 100 },
-    { subject: '학업성취', A: selectedStudent.gradedCredits ? Math.round((selectedStudent.gpa / 4.5) * 100) : 75, B: 78, fullMark: 100 },
+    {
+      subject: '학업성취',
+      A: selectedStudent.gradedCredits ? Math.round((selectedStudent.gpa / 4.5) * 100) : 75,
+      B: 78,
+      fullMark: 100,
+    },
     { subject: '출석지표', A: selectedStudent.attendance, B: 88, fullMark: 100 },
     { subject: '자기설계', A: selectedStudent.participationScore, B: 72, fullMark: 100 },
     { subject: '상담참여', A: selectedStudent.socialScore, B: 70, fullMark: 100 },
   ];
 
   const barChartData = [
-    { name: '전공이수', score: (selectedStudent.enrollments || []).filter((e) => e.category === 'major' && e.status === 'completed').reduce((sum, e) => sum + e.credits, 0) },
-    { name: '교양이수', score: (selectedStudent.enrollments || []).filter((e) => e.category === 'general' && e.status === 'completed').reduce((sum, e) => sum + e.credits, 0) },
-    { name: '비교과', score: (selectedStudent.enrollments || []).filter((e) => e.category === 'extra' && e.status === 'completed').reduce((sum, e) => sum + e.credits, 0) },
+    {
+      name: '전공이수',
+      score: (selectedStudent.enrollments || [])
+        .filter((e) => e.category === 'major' && e.status === 'completed')
+        .reduce((sum, e) => sum + e.credits, 0),
+    },
+    {
+      name: '교양이수',
+      score: (selectedStudent.enrollments || [])
+        .filter((e) => e.category === 'general' && e.status === 'completed')
+        .reduce((sum, e) => sum + e.credits, 0),
+    },
+    {
+      name: '비교과',
+      score: (selectedStudent.enrollments || [])
+        .filter((e) => e.category === 'extra' && e.status === 'completed')
+        .reduce((sum, e) => sum + e.credits, 0),
+    },
     { name: '현재수강', score: selectedStudent.takingCredits ?? 0 },
   ];
 
@@ -149,22 +165,22 @@ const ConsultationAdvisor: React.FC = () => {
 
       const link = svg
         .append('g')
-        .attr('stroke', '#cbd5e1')
-        .attr('stroke-opacity', 0.7)
+        .attr('stroke', '#b59d84')
+        .attr('stroke-opacity', 0.55)
         .selectAll('line')
         .data(simulationLinks)
         .join('line')
-        .attr('stroke-width', 1.5);
+        .attr('stroke-width', 1.4);
 
       const node = svg
         .append('g')
-        .attr('stroke', '#fff')
+        .attr('stroke', '#fffaf2')
         .attr('stroke-width', 2)
         .selectAll('circle')
         .data(simulationNodes)
         .join('circle')
         .attr('r', (d: any) => Math.max(7, d.val * 0.8))
-        .attr('fill', (d: any) => (d.group === 1 ? '#3b82f6' : d.group === 2 ? '#10b981' : '#f59e0b'))
+        .attr('fill', (d: any) => (d.group === 1 ? '#147c70' : d.group === 2 ? '#c7502e' : '#6953a4'))
         .call(
           d3
             .drag<SVGCircleElement, NetworkNode>()
@@ -191,10 +207,10 @@ const ConsultationAdvisor: React.FC = () => {
         .join('text')
         .text((d: any) => d.name)
         .attr('font-size', '11px')
-        .attr('font-weight', '600')
+        .attr('font-weight', '700')
         .attr('dx', 12)
         .attr('dy', 4)
-        .attr('fill', '#374151');
+        .attr('fill', '#26201b');
 
       node
         .on('mouseover', (event, d: any) => {
@@ -207,13 +223,13 @@ const ConsultationAdvisor: React.FC = () => {
             y: event.pageY,
           });
           if (event.currentTarget instanceof SVGCircleElement) {
-            d3.select(event.currentTarget).attr('stroke', '#000').attr('stroke-width', 3);
+            d3.select(event.currentTarget).attr('stroke', '#342923').attr('stroke-width', 3);
           }
         })
         .on('mouseout', (event) => {
           setTooltipContent(null);
           if (event.currentTarget instanceof SVGCircleElement) {
-            d3.select(event.currentTarget).attr('stroke', '#fff').attr('stroke-width', 2);
+            d3.select(event.currentTarget).attr('stroke', '#fffaf2').attr('stroke-width', 2);
           }
         })
         .on('click', (_event, d: any) => {
@@ -243,23 +259,22 @@ const ConsultationAdvisor: React.FC = () => {
 
     return (
       <div
-        className="relative w-full h-full bg-slate-50 rounded-2xl overflow-hidden shadow-inner border border-gray-200"
+        className="relative w-full h-full bg-[#fffaf3]/75 rounded-2xl overflow-hidden border border-[var(--line)]"
         ref={containerRef}
       >
-        <div className="absolute top-4 left-4 z-10 bg-white/90 backdrop-blur p-3 rounded-lg border border-gray-200 shadow-sm pointer-events-none">
-          <h4 className="text-sm font-bold text-gray-800 flex items-center gap-2">
-            <Share2 size={16} className="text-blue-600" />
+        <div className="absolute top-4 left-4 z-10 bg-[#fffaf3]/90 backdrop-blur p-3 rounded-xl border border-[var(--line)] shadow-sm pointer-events-none">
+          <h4 className="text-sm font-extrabold text-[var(--text)] flex items-center gap-2">
+            <Share2 size={15} className="text-[#147c70]" />
             학과 · 학년 코호트 맵
           </h4>
-          <p className="text-xs text-gray-500 mt-1">노드 클릭 시 개별 학생 상담 화면으로 이동합니다.</p>
-          <div className="mt-2 flex flex-wrap gap-2">
+          <p className="text-xs text-[var(--muted)] mt-1">노드 클릭 시 개별 학생 상담 화면으로 이동합니다.</p>
+          <div className="mt-2 flex flex-wrap gap-2.5">
             {uniqueDepartments.slice(0, 3).map((dept, i) => (
-              <div key={dept} className="flex items-center gap-1 text-[10px]">
+              <div key={dept} className="flex items-center gap-1 text-[10.5px] font-bold">
                 <span
-                  className={`w-2 h-2 rounded-full ${
-                    i === 0 ? 'bg-blue-500' : i === 1 ? 'bg-emerald-500' : 'bg-amber-500'
-                  }`}
-                ></span>
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{ background: i === 0 ? '#147c70' : i === 1 ? '#c7502e' : '#6953a4' }}
+                />
                 {dept}
               </div>
             ))}
@@ -267,20 +282,20 @@ const ConsultationAdvisor: React.FC = () => {
         </div>
 
         {nodes.length === 0 ? (
-          <div className="w-full h-full flex items-center justify-center text-gray-400 text-sm">
+          <div className="w-full h-full flex items-center justify-center text-[var(--muted)] text-sm">
             해당 학년의 데이터가 없습니다.
           </div>
         ) : (
-          <svg ref={svgRef} className="w-full h-full cursor-grab active:cursor-grabbing"></svg>
+          <svg ref={svgRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
         )}
 
         {tooltipContent && (
           <div
-            className="fixed z-50 bg-gray-900 text-white text-xs p-3 rounded-lg shadow-xl pointer-events-none transform -translate-x-1/2 -translate-y-full mt-[-10px] min-w-[140px]"
+            className="fixed z-50 bg-[#342923] text-[#fffaf2] text-xs p-3 rounded-xl shadow-xl pointer-events-none transform -translate-x-1/2 -translate-y-full mt-[-10px] min-w-[140px]"
             style={{ left: tooltipContent.x, top: tooltipContent.y }}
           >
-            <p className="font-bold text-sm">{tooltipContent.name}</p>
-            <p className="opacity-90 text-[11px]">
+            <p className="font-extrabold text-sm">{tooltipContent.name}</p>
+            <p className="opacity-85 text-[11px]">
               {tooltipContent.department} · {tooltipContent.grade}학년
             </p>
           </div>
@@ -290,120 +305,119 @@ const ConsultationAdvisor: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full animate-[fadeIn_0.3s_ease-out]">
-      {/* Top Controls */}
-      <div className="flex flex-wrap justify-between items-center gap-4 mb-6">
+    <div className="space-y-5 animate-[fadeIn_0.3s_ease-out]">
+      {/* Page Heading */}
+      <div className="lc-page-heading">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900 tracking-tight">학습/진로 상담 어드바이저</h2>
-          <p className="text-gray-500 mt-1 text-sm">
-            Supabase 학사 데이터·학생 프로필·모듈 설계안을 기반으로 상담 가이드를 제공합니다.
+          <p className="lc-kicker">AI 기반 학습 · 진로 어드바이징</p>
+          <h1 className="lc-title">학습 · 진로 상담 어드바이저</h1>
+          <p className="lc-subtitle">
+            Supabase 학사 데이터·학생 프로필·모듈 설계안을 기반으로 맞춤형 상담 가이드를 제공합니다.
           </p>
         </div>
 
-        <div className="bg-white p-1 rounded-xl border border-gray-200 shadow-sm flex">
+        <div className="lc-segment">
           <button
+            type="button"
             onClick={() => setActiveView('individual')}
-            className={`px-4 py-2 rounded-lg text-sm font-bold transition flex items-center gap-2 ${
-              activeView === 'individual'
-                ? 'bg-blue-600 text-white shadow-md'
-                : 'text-gray-500 hover:bg-gray-50'
+            className={`lc-segment-btn flex items-center gap-1.5 ${
+              activeView === 'individual' ? 'is-active' : ''
             }`}
           >
-            <User size={16} />
+            <User size={15} />
             개별 학생 분석
           </button>
           <button
+            type="button"
             onClick={() => setActiveView('network')}
-            className={`px-4 py-2 rounded-lg text-sm font-bold transition flex items-center gap-2 ${
-              activeView === 'network'
-                ? 'bg-blue-600 text-white shadow-md'
-                : 'text-gray-500 hover:bg-gray-50'
+            className={`lc-segment-btn flex items-center gap-1.5 ${
+              activeView === 'network' ? 'is-active' : ''
             }`}
           >
-            <Users size={16} />
+            <Users size={15} />
             코호트 네트워크
           </button>
         </div>
       </div>
 
-      <div className="flex h-full gap-6 flex-col lg:flex-row overflow-hidden pb-6">
+      <div className="flex gap-5 flex-col lg:flex-row">
         {activeView === 'individual' && (
-          <div className="w-full lg:w-80 bg-white rounded-2xl shadow-sm border border-gray-100 flex flex-col h-[380px] lg:h-full overflow-hidden shrink-0">
-            <div className="p-4 border-b border-gray-100">
-              <h2 className="font-bold text-gray-900 mb-3 flex items-center gap-2">
-                <User size={18} className="text-blue-600" />
+          <div className="w-full lg:w-80 lc-panel flex flex-col max-h-[680px] overflow-hidden shrink-0">
+            <div className="p-4 border-b border-[var(--line)]">
+              <h2 className="font-extrabold text-[var(--text)] mb-3 flex items-center gap-2 text-sm">
+                <User size={16} className="text-[#147c70]" />
                 상담 대상 선택 ({filteredStudents.length}명)
               </h2>
               <div className="relative">
                 <input
                   type="text"
                   placeholder="이름, 학번, 학과 검색"
-                  className="w-full pl-9 pr-4 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="lc-input w-full pl-9 pr-3 py-2"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                 />
-                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2" />
+                <Search className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto custom-scrollbar p-2">
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1">
               {filteredStudents.map((student) => (
-                <div
+                <button
                   key={student.id}
+                  type="button"
                   onClick={() => setSelectedStudentId(student.id)}
-                  className={`p-3 rounded-xl mb-1 cursor-pointer transition-all flex items-center gap-3 border ${
+                  className={`w-full text-left p-2.5 rounded-xl transition flex items-center gap-2.5 border ${
                     selectedStudent.id === student.id
-                      ? 'bg-blue-50 border-blue-200 shadow-sm'
-                      : 'bg-white border-transparent hover:bg-gray-50'
+                      ? 'bg-[#fffdfa] border-[var(--primary)] shadow-sm'
+                      : 'bg-transparent border-transparent hover:bg-[#fffaf3]/70'
                   }`}
                 >
-                  <div
-                    className={`w-9 h-9 rounded-full ${student.avatarColor} flex items-center justify-center text-xs font-bold text-gray-700 shrink-0`}
-                  >
+                  <div className="w-9 h-9 rounded-full bg-[#e3f5f1] border border-[#bce4dc] text-[#0d645b] flex items-center justify-center text-xs font-extrabold shrink-0">
                     {student.name.charAt(0)}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="flex justify-between items-center mb-0.5">
-                      <p
-                        className={`font-bold text-sm truncate ${
-                          selectedStudent.id === student.id ? 'text-blue-900' : 'text-gray-900'
-                        }`}
-                      >
+                    <div className="flex justify-between items-center">
+                      <p className="font-extrabold text-xs text-[var(--text)] truncate">
                         {student.name} ({student.grade}학년)
                       </p>
                       {student.status === 'Warning' && (
-                        <AlertTriangle size={14} className="text-red-500 shrink-0" />
+                        <AlertTriangle size={13} className="text-[#b92e3e] shrink-0" />
                       )}
                       {student.status === 'Request' && (
-                        <div className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></div>
+                        <span className="w-2 h-2 rounded-full bg-[#c7502e] shrink-0" />
                       )}
                     </div>
-                    <p className="text-xs text-gray-500 truncate">
+                    <p className="text-[11px] text-[var(--muted)] truncate">
                       {student.studentId} · {student.department}
                     </p>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto custom-scrollbar h-full pr-1">
+        <div className="flex-1 min-w-0 space-y-5">
           {activeView === 'individual' ? (
             <>
-              {/* Header Summary */}
-              <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-6">
+              {/* Student Header Card */}
+              <div
+                className="lc-panel p-5"
+                style={{ background: 'linear-gradient(115deg, rgba(226, 238, 225, 0.7), rgba(255, 248, 238, 0.65) 75%)' }}
+              >
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                   <div>
-                    <div className="flex items-center gap-3 mb-1">
-                      <h1 className="text-2xl font-bold text-gray-900">{selectedStudent.name}</h1>
+                    <div className="flex items-center gap-2.5 mb-1">
+                      <h2 className="text-2xl font-extrabold text-[var(--text)]">
+                        {selectedStudent.name}
+                      </h2>
                       <span
-                        className={`px-2 py-0.5 rounded text-xs font-bold ${
+                        className={`lc-badge ${
                           selectedStudent.status === 'Warning'
-                            ? 'bg-red-100 text-red-700'
+                            ? 'lc-badge-danger'
                             : selectedStudent.status === 'Request'
-                              ? 'bg-amber-100 text-amber-700'
-                              : 'bg-green-100 text-green-700'
+                              ? 'lc-badge-warning'
+                              : 'lc-badge-success'
                         }`}
                       >
                         {selectedStudent.status === 'Warning'
@@ -413,101 +427,109 @@ const ConsultationAdvisor: React.FC = () => {
                             : '학업상태양호'}
                       </span>
                     </div>
-                    <p className="text-gray-500 flex items-center gap-2 text-sm">
+                    <p className="text-[var(--muted)] flex items-center gap-1.5 text-sm">
                       <GraduationCap size={16} />
                       {selectedStudent.department} {selectedStudent.grade}학년 · 주력 모듈:{' '}
-                      {selectedStudent.module}
+                      <strong className="text-[var(--text)]">{selectedStudent.module}</strong>
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <div className="text-right px-4 py-2 bg-blue-50 rounded-xl">
-                      <p className="text-xs text-blue-600 font-bold">희망 진로</p>
-                      <p className="text-sm font-bold text-gray-900">{selectedStudent.careerGoal}</p>
+                    <div className="text-right px-4 py-2 rounded-2xl bg-[#fffaf3]/85 border border-[var(--line)]">
+                      <p className="text-[11px] text-[#0d645b] font-extrabold">희망 진로</p>
+                      <p className="text-sm font-extrabold text-[var(--text)]">
+                        {selectedStudent.careerGoal}
+                      </p>
                     </div>
-                    <div className="text-right px-4 py-2 bg-gray-50 rounded-xl">
-                      <p className="text-xs text-gray-500 font-bold">누적 평점 / 이수</p>
-                      <p className="text-sm font-bold text-gray-900">
-                        {selectedStudent.gradedCredits ? `${selectedStudent.gpa.toFixed(2)}/4.5` : '미산출'} ·{' '}
-                        {selectedStudent.creditsEarned}학점
+                    <div className="text-right px-4 py-2 rounded-2xl bg-[#fffaf3]/85 border border-[var(--line)]">
+                      <p className="text-[11px] text-[var(--muted)] font-extrabold">누적 평점 / 이수</p>
+                      <p className="text-sm font-extrabold text-[var(--text)]">
+                        {selectedStudent.gradedCredits
+                          ? `${selectedStudent.gpa.toFixed(2)}/4.5`
+                          : '미산출'}{' '}
+                        · {selectedStudent.creditsEarned}학점
                       </p>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Analytics Grid */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-6">
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col">
-                  <h3 className="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                    <BrainCircuit size={20} className="text-purple-600" />
+              {/* Charts Grid */}
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                <div className="lc-panel p-5 flex flex-col">
+                  <h3 className="font-extrabold text-[var(--text)] mb-1 flex items-center gap-2 text-base">
+                    <BrainCircuit size={18} className="text-[#147c70]" />
                     학습 · 이수 역량 균형
                   </h3>
-                  <p className="text-xs text-gray-500 mb-4">
-                    Supabase 학사 기록 기반 영역별 지표입니다.
+                  <p className="text-xs text-[var(--muted)] mb-3">
+                    Supabase 학사 기록 기반 영역별 지표
                   </p>
-                  <div className="h-64 w-full relative -ml-4">
+                  <div className="h-64 w-full bg-[#fffaf3]/60 rounded-2xl p-2">
                     <ResponsiveContainer width="100%" height="100%">
-                      <RadarChart cx="50%" cy="50%" outerRadius="80%" data={radarData}>
-                        <PolarGrid stroke="#e5e7eb" />
-                        <PolarAngleAxis dataKey="subject" tick={{ fill: '#6b7280', fontSize: 12 }} />
+                      <RadarChart cx="50%" cy="50%" outerRadius="76%" data={radarData}>
+                        <PolarGrid stroke="rgba(107,76,57,0.22)" />
+                        <PolarAngleAxis dataKey="subject" tick={{ fill: '#5b5047', fontSize: 12 }} />
                         <PolarRadiusAxis angle={30} domain={[0, 100]} tick={false} axisLine={false} />
                         <Radar
                           name={selectedStudent.name}
                           dataKey="A"
-                          stroke="#2563eb"
-                          fill="#3b82f6"
-                          fillOpacity={0.45}
+                          stroke="#147c70"
+                          fill="#147c70"
+                          fillOpacity={0.38}
                         />
                         <Radar
                           name="기준선"
                           dataKey="B"
-                          stroke="#9ca3af"
-                          fill="#9ca3af"
-                          fillOpacity={0.1}
+                          stroke="#a16a24"
+                          fill="#a16a24"
+                          fillOpacity={0.12}
                         />
-                        <Legend iconType="circle" wrapperStyle={{ fontSize: '12px', marginTop: '10px' }} />
+                        <Legend iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
                         <Tooltip />
                       </RadarChart>
                     </ResponsiveContainer>
                   </div>
                 </div>
 
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col">
-                  <h3 className="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                    <FileText size={20} className="text-blue-600" />
+                <div className="lc-panel p-5 flex flex-col">
+                  <h3 className="font-extrabold text-[var(--text)] mb-1 flex items-center gap-2 text-base">
+                    <FileText size={18} className="text-[#c7502e]" />
                     영역별 학점 이수 현황
                   </h3>
-                  <p className="text-xs text-gray-500 mb-4">
-                    student_enrollments 테이블에서 집계한 실제 전공/교양/비교과 이수 및 수강 학점입니다.
+                  <p className="text-xs text-[var(--muted)] mb-3">
+                    student_enrollments 집계 전공 · 교양 · 비교과 · 현재수강 학점
                   </p>
-                  <div className="h-56 w-full mt-2">
+                  <div className="h-56 w-full bg-[#fffaf3]/60 rounded-2xl p-2">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={barChartData} barSize={40}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
-                        <YAxis fontSize={12} tickLine={false} axisLine={false} />
-                        <Tooltip cursor={{ fill: '#f3f4f6' }} contentStyle={{ borderRadius: '8px' }} />
-                        <Bar dataKey="score" name="학점" radius={[4, 4, 0, 0]}>
+                      <BarChart data={barChartData} barSize={38}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(107,76,57,0.16)" />
+                        <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} tick={{ fill: '#5b5047' }} />
+                        <YAxis fontSize={12} tickLine={false} axisLine={false} tick={{ fill: '#5b5047' }} />
+                        <Tooltip cursor={{ fill: 'rgba(240,230,217,0.4)' }} contentStyle={{ borderRadius: '12px' }} />
+                        <Bar dataKey="score" name="학점" radius={[6, 6, 0, 0]}>
                           {barChartData.map((_entry, index) => (
                             <Cell
                               key={`cell-${index}`}
-                              fill={['#2563eb', '#10b981', '#9333ea', '#f59e0b'][index % 4]}
+                              fill={['#147c70', '#c7502e', '#6953a4', '#a16a24'][index % 4]}
                             />
                           ))}
                         </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
-                  <div className="grid grid-cols-2 gap-3 mt-4">
-                    <div className="bg-gray-50 p-3 rounded-lg text-center">
-                      <span className="text-xs text-gray-500 block">총 이수 / 목표 학점</span>
-                      <span className="text-base font-bold text-gray-900">
+                  <div className="grid grid-cols-2 gap-2.5 mt-3">
+                    <div className="bg-[#fffaf3]/80 border border-[var(--line)] p-2.5 rounded-xl text-center">
+                      <span className="text-[11px] text-[var(--muted)] block font-semibold">
+                        총 이수 / 목표 학점
+                      </span>
+                      <span className="text-sm font-extrabold text-[var(--text)]">
                         {selectedStudent.creditsEarned} / {selectedStudent.totalCredits}학점
                       </span>
                     </div>
-                    <div className="bg-gray-50 p-3 rounded-lg text-center">
-                      <span className="text-xs text-gray-500 block">등록 수강과목 수</span>
-                      <span className="text-base font-bold text-gray-900">
+                    <div className="bg-[#fffaf3]/80 border border-[var(--line)] p-2.5 rounded-xl text-center">
+                      <span className="text-[11px] text-[var(--muted)] block font-semibold">
+                        등록 수강과목 수
+                      </span>
+                      <span className="text-sm font-extrabold text-[var(--text)]">
                         {selectedStudent.enrollments?.length || 0}과목
                       </span>
                     </div>
@@ -515,24 +537,24 @@ const ConsultationAdvisor: React.FC = () => {
                 </div>
               </div>
 
-              {/* Profile & Consultation Guide */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-                <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-                  <h3 className="font-bold text-gray-900 flex items-center gap-2">
-                    <Network size={20} className="text-green-600" />
+              {/* Profile + Deep Espresso Coaching Card */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="lc-panel p-5 space-y-3">
+                  <h3 className="font-extrabold text-[var(--text)] flex items-center gap-2 text-base">
+                    <Network size={18} className="text-[#148565]" />
                     학생 프로필 요약
                   </h3>
-                  <div className="text-xs space-y-2 text-gray-700">
+                  <div className="text-xs space-y-2.5 text-[var(--text)]">
                     <div>
-                      <span className="font-bold text-gray-500 block">관심 분야</span>
+                      <span className="font-extrabold text-[var(--muted)] block">관심 분야</span>
                       <p className="mt-0.5">{selectedStudent.profile?.interests || '미입력'}</p>
                     </div>
                     <div>
-                      <span className="font-bold text-gray-500 block">적성 / 강점</span>
+                      <span className="font-extrabold text-[var(--muted)] block">적성 / 강점</span>
                       <p className="mt-0.5">{selectedStudent.profile?.aptitude || '미입력'}</p>
                     </div>
                     <div>
-                      <span className="font-bold text-gray-500 block">자기설계안 / 보관함</span>
+                      <span className="font-extrabold text-[var(--muted)] block">자기설계안 / 보관함</span>
                       <p className="mt-0.5">
                         설계안 {selectedStudent.curriculumPlans?.length || 0}건 · 보관함/신청{' '}
                         {selectedStudent.cartItems?.length || 0}건
@@ -541,60 +563,69 @@ const ConsultationAdvisor: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="lg:col-span-2 bg-gradient-to-br from-slate-800 to-slate-900 p-6 rounded-2xl shadow-lg text-white relative overflow-hidden">
+                <div
+                  className="lg:col-span-2 rounded-[22px] p-6 shadow-lg text-[#fffaf2] relative overflow-hidden border border-white/20"
+                  style={{ background: 'linear-gradient(135deg, #342923 0%, #483426 55%, #14483f 100%)' }}
+                >
                   <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none">
-                    <BrainCircuit size={120} />
+                    <BrainCircuit size={110} />
                   </div>
-
-                  <h3 className="font-bold text-lg mb-4 flex items-center gap-2 relative z-10">
-                    <Calendar size={20} className="text-blue-400" />
+                  <h3 className="font-extrabold text-base mb-4 flex items-center gap-2 relative z-10">
+                    <Calendar size={18} className="text-[#78e0c9]" />
                     맞춤형 상담 가이드
                   </h3>
-
                   <div className="space-y-4 relative z-10">
                     <div>
-                      <p className="text-xs font-bold text-slate-400 uppercase mb-2">추천 상담 주제</p>
+                      <p className="text-[11px] font-bold text-[#f2e3d2]/80 uppercase mb-2">
+                        추천 상담 주제
+                      </p>
                       <div className="flex gap-2 flex-wrap">
                         {selectedStudent.consultationTopics.map((topic, idx) => (
                           <span
                             key={idx}
-                            className="px-3 py-1.5 bg-white/10 text-blue-100 rounded-lg text-xs border border-white/10"
+                            className="px-3 py-1.5 bg-white/10 text-[#fffaf2] rounded-full text-xs border border-white/15 font-semibold"
                           >
                             💬 {topic}
                           </span>
                         ))}
                       </div>
                     </div>
-
-                    <div className="bg-white/5 p-4 rounded-xl border border-white/10">
-                      <p className="text-xs font-bold text-slate-400 uppercase mb-2">종합 분석 요약</p>
-                      <p className="text-sm text-slate-200 leading-relaxed">{selectedStudent.analysis}</p>
+                    <div className="bg-black/20 p-4 rounded-2xl border border-white/10">
+                      <p className="text-[11px] font-bold text-[#f2e3d2]/80 uppercase mb-1.5">
+                        종합 분석 요약
+                      </p>
+                      <p className="text-sm text-[#fffaf2]/95 leading-relaxed">
+                        {selectedStudent.analysis}
+                      </p>
                     </div>
                   </div>
                 </div>
               </div>
             </>
           ) : (
-            <div className="h-full bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col">
+            <div className="lc-panel p-5 flex flex-col">
               <div className="flex flex-wrap justify-between items-start gap-3 mb-4">
                 <div>
-                  <h3 className="text-lg font-bold text-gray-900">학과 · 학년 코호트 네트워크</h3>
-                  <p className="text-sm text-gray-500">Supabase 학생 데이터를 학과·학년별 그룹으로 시각화합니다</p>
+                  <h3 className="text-lg font-extrabold text-[var(--text)]">
+                    학과 · 학년 코호트 네트워크
+                  </h3>
+                  <p className="text-xs text-[var(--muted)]">
+                    Supabase 학생 데이터를 학과·학년별 그룹으로 시각화합니다
+                  </p>
                 </div>
 
-                <div className="flex items-center gap-2 bg-gray-50 p-1 rounded-lg border border-gray-200">
-                  <div className="flex items-center px-2 text-gray-400">
-                    <Filter size={14} />
-                    <span className="text-xs font-bold ml-1">학년 필터</span>
-                  </div>
+                <div className="lc-segment">
+                  <span className="flex items-center px-2 text-[var(--muted)] text-xs font-bold gap-1">
+                    <Filter size={13} />
+                    학년
+                  </span>
                   {(['All', '1', '2', '3', '4'] as const).map((grade) => (
                     <button
                       key={grade}
+                      type="button"
                       onClick={() => setSelectedNetworkGrade(grade)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
-                        selectedNetworkGrade === grade
-                          ? 'bg-white text-blue-600 shadow-sm border border-gray-100'
-                          : 'text-gray-500 hover:bg-gray-100'
+                      className={`lc-segment-btn px-3 py-1 ${
+                        selectedNetworkGrade === grade ? 'is-active' : ''
                       }`}
                     >
                       {grade === 'All' ? '전체' : `${grade}학년`}
@@ -603,13 +634,11 @@ const ConsultationAdvisor: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex gap-3 mb-4">
-                <div className="bg-blue-50 text-blue-800 px-3 py-1.5 rounded-lg text-xs font-bold border border-blue-100">
-                  표시된 학생: {filteredNetworkNodes.length}명
-                </div>
-                <div className="bg-purple-50 text-purple-800 px-3 py-1.5 rounded-lg text-xs font-bold border border-purple-100">
-                  코호트 연결: {filteredNetworkLinks.length}개
-                </div>
+              <div className="flex gap-2 mb-4">
+                <span className="lc-badge lc-badge-teal">
+                  표시 학생 {filteredNetworkNodes.length}명
+                </span>
+                <span className="lc-badge">코호트 연결 {filteredNetworkLinks.length}개</span>
               </div>
 
               <div className="flex-1 min-h-[500px] relative">

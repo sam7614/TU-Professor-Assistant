@@ -10,10 +10,18 @@ let cachedSignature = '';
 export interface SupabaseConfigInfo {
   url: string;
   anonKey: string;
-  source: 'env' | 'runtime' | 'none';
+  source: 'env' | 'runtime' | 'meta' | 'none';
 }
 
 export function getSupabaseConfig(): SupabaseConfigInfo {
+  if (typeof window !== 'undefined') {
+    const rtUrl = (window.localStorage.getItem(STORAGE_URL_KEY) || '').trim();
+    const rtKey = (window.localStorage.getItem(STORAGE_ANON_KEY) || '').trim();
+    if (rtUrl && rtKey) {
+      return { url: rtUrl, anonKey: rtKey, source: 'runtime' };
+    }
+  }
+
   const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
   const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
@@ -21,11 +29,15 @@ export function getSupabaseConfig(): SupabaseConfigInfo {
     return { url: envUrl, anonKey: envKey, source: 'env' };
   }
 
-  if (typeof window !== 'undefined') {
-    const rtUrl = (window.localStorage.getItem(STORAGE_URL_KEY) || '').trim();
-    const rtKey = (window.localStorage.getItem(STORAGE_ANON_KEY) || '').trim();
-    if (rtUrl && rtKey) {
-      return { url: rtUrl, anonKey: rtKey, source: 'runtime' };
+  if (typeof document !== 'undefined') {
+    const metaUrl = (
+      document.querySelector('meta[name="tu-supabase-url"]')?.getAttribute('content') || ''
+    ).trim();
+    const metaKey = (
+      document.querySelector('meta[name="tu-supabase-publishable-key"]')?.getAttribute('content') || ''
+    ).trim();
+    if (metaUrl && metaKey && !metaUrl.includes('your-project-ref')) {
+      return { url: metaUrl, anonKey: metaKey, source: 'meta' };
     }
   }
 

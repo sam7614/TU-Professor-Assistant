@@ -15,6 +15,13 @@ import {
   AlertCircle,
   X,
   Unlink,
+  GraduationCap,
+  Building2,
+  Users,
+  BookOpen,
+  MessageSquare,
+  ArrowRight,
+  Layers,
 } from 'lucide-react';
 import type {
   AcademicCatalog,
@@ -40,8 +47,10 @@ import {
 } from '../server/supabase-source';
 
 export const SYNC_INTERVAL_MS = 60000;
+const SESSION_DEPT_KEY = 'tu_professor_active_department_v1';
 
-const CHART_PALETTE = ['#2563eb', '#9333ea', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#6366f1'];
+// Warm Learning Commons palette
+const CHART_PALETTE = ['#147c70', '#c7502e', '#6953a4', '#a16a24', '#342923', '#0f9f8f'];
 
 const EMPTY_CATALOG: AcademicCatalog = {
   departments: [],
@@ -50,6 +59,16 @@ const EMPTY_CATALOG: AcademicCatalog = {
 };
 
 type SyncSource = 'supabase' | 'supabase-api' | 'unconfigured';
+
+export interface DepartmentSummary {
+  departmentName: string;
+  college: string;
+  description: string;
+  studentCount: number;
+  moduleCount: number;
+  avgProgress: number;
+  openCounselingCount: number;
+}
 
 type SyncState = {
   source: SyncSource;
@@ -64,8 +83,13 @@ type SyncState = {
 };
 
 type DataValue = SyncState & {
+  allStudents: Student[];
   students: Student[];
   catalog: AcademicCatalog;
+  departmentSummaries: DepartmentSummary[];
+  activeDepartment: string | null;
+  setActiveDepartment: (dept: string) => void;
+  openDepartmentSelector: () => void;
   chartData: ChartData[];
   networkNodes: NetworkNode[];
   networkLinks: NetworkLink[];
@@ -95,9 +119,21 @@ function extractHost(url: string): string | null {
   }
 }
 
+function readInitialDepartment(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.sessionStorage.getItem(SESSION_DEPT_KEY);
+    return saved && saved.trim() ? saved.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function StudentDataProvider({ children }: { children: React.ReactNode }) {
-  const [students, setStudents] = useState<Student[]>([]);
+  const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [catalog, setCatalog] = useState<AcademicCatalog>(EMPTY_CATALOG);
+  const [activeDepartment, setActiveDepartmentState] = useState<string | null>(readInitialDepartment);
+  const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [sync, setSync] = useState<SyncState>({
     source: 'unconfigured',
@@ -115,6 +151,18 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
   const inflight = useRef<AbortController | null>(null);
   const revisionRef = useRef<string | null>(null);
 
+  const setActiveDepartment = useCallback((dept: string) => {
+    setActiveDepartmentState(dept);
+    setIsDeptModalOpen(false);
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(SESSION_DEPT_KEY, dept);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
   const applySnapshot = useCallback(
     (
       snapshot: SupabaseAcademicSnapshot,
@@ -122,8 +170,8 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
       supabaseHost: string | null
     ) => {
       const changed = revisionRef.current !== snapshot.revision;
-      if (changed || students.length === 0) {
-        setStudents(snapshot.students);
+      if (changed || allStudents.length === 0) {
+        setAllStudents(snapshot.students);
         setCatalog(snapshot.catalog);
         revisionRef.current = snapshot.revision;
       }
@@ -140,7 +188,7 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
         tableCounts: snapshot.tableCounts,
       }));
     },
-    [students.length]
+    [allStudents.length]
   );
 
   const refresh = useCallback(async () => {
@@ -152,7 +200,6 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
     setSync((state) => ({ ...state, loading: true }));
 
     try {
-      // 1순위: 클라이언트 Supabase 직접 연결 (VITE_SUPABASE_* 또는 브라우저 설정 모달)
       const client = getSupabaseClient();
       const cfg = getSupabaseConfig();
       if (client && cfg.url) {
@@ -162,7 +209,6 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
         return;
       }
 
-      // 2순위: 서버 환경변수(Vercel / 로컬 .env)로 연결된 /api/students 엔드포인트
       const response = await fetch('/api/students', {
         cache: 'no-store',
         signal: controller.signal,
@@ -234,7 +280,7 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
       status: '접수' | '진행중' | '완료' = '완료'
     ) => {
       const created = await createProfessorCounselingRecord(studentNo, title, content, status);
-      setStudents((prev) =>
+      setAllStudents((prev) =>
         prev.map((s) => {
           if (s.studentId !== studentNo) return s;
           const nextRecords = [created, ...(s.counselingRecords || [])];
@@ -263,7 +309,7 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
   const updateCounselingStatus = useCallback(
     async (studentNo: string, recordId: string, status: '접수' | '진행중' | '완료') => {
       await updateProfessorCounselingStatus(recordId, status);
-      setStudents((prev) =>
+      setAllStudents((prev) =>
         prev.map((s) => {
           if (s.studentId !== studentNo) return s;
           const nextRecords = (s.counselingRecords || []).map((r) =>
@@ -285,6 +331,58 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
     []
   );
 
+  // Build department summary cards from live Supabase data
+  const departmentSummaries = useMemo<DepartmentSummary[]>(() => {
+    const deptNames = Array.from(
+      new Set(allStudents.map((s) => s.department).filter(Boolean))
+    );
+    const metaByName = new Map(catalog.departments.map((d) => [d.departmentName, d]));
+
+    return deptNames.map((deptName) => {
+      const cohort = allStudents.filter((s) => s.department === deptName);
+      const meta = metaByName.get(deptName);
+      const modCount = catalog.modules.filter((m) => m.departmentName === deptName).length;
+      const avgProgress = cohort.length
+        ? Math.round(cohort.reduce((sum, s) => sum + s.progress, 0) / cohort.length)
+        : 0;
+      const openCounselingCount = cohort.reduce(
+        (sum, s) =>
+          sum +
+          (s.counselingRecords || []).filter(
+            (c) => c.status === '접수' || c.status === '진행중'
+          ).length,
+        0
+      );
+      return {
+        departmentName: deptName,
+        college: meta?.college || cohort[0]?.college || '동명대학교',
+        description: meta?.description || `${deptName} 소속 지도 학생 학사·모듈 관리`,
+        studentCount: cohort.length,
+        moduleCount: modCount,
+        avgProgress,
+        openCounselingCount,
+      };
+    });
+  }, [allStudents, catalog.departments, catalog.modules]);
+
+  // If saved department no longer exists in loaded dataset, reset to null so user can choose
+  useEffect(() => {
+    if (
+      allStudents.length > 0 &&
+      activeDepartment &&
+      activeDepartment !== 'ALL' &&
+      !departmentSummaries.some((d) => d.departmentName === activeDepartment)
+    ) {
+      setActiveDepartmentState(null);
+    }
+  }, [allStudents.length, activeDepartment, departmentSummaries]);
+
+  // Scope students by activeDepartment
+  const students = useMemo(() => {
+    if (!activeDepartment || activeDepartment === 'ALL') return allStudents;
+    return allStudents.filter((s) => s.department === activeDepartment);
+  }, [allStudents, activeDepartment]);
+
   const views = useMemo(() => {
     const deptCounts = new Map<string, number>();
     for (const s of students) {
@@ -292,7 +390,7 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
       deptCounts.set(key, (deptCounts.get(key) || 0) + 1);
     }
     const chartData: ChartData[] = Array.from(deptCounts.entries()).map(([name, count], idx) => ({
-      name: name.length > 8 ? `${name.slice(0, 7)}…` : name,
+      name,
       count,
       fill: CHART_PALETTE[idx % CHART_PALETTE.length],
     }));
@@ -335,8 +433,13 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
   const value = useMemo<DataValue>(
     () => ({
       ...sync,
+      allStudents,
       students,
       catalog,
+      departmentSummaries,
+      activeDepartment,
+      setActiveDepartment,
+      openDepartmentSelector: () => setIsDeptModalOpen(true),
       ...views,
       canWrite,
       refresh,
@@ -344,12 +447,41 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
       addCounseling,
       updateCounselingStatus,
     }),
-    [sync, students, catalog, views, canWrite, refresh, addCounseling, updateCounselingStatus]
+    [
+      sync,
+      allStudents,
+      students,
+      catalog,
+      departmentSummaries,
+      activeDepartment,
+      setActiveDepartment,
+      views,
+      canWrite,
+      refresh,
+      addCounseling,
+      updateCounselingStatus,
+    ]
   );
+
+  const showEntryGate =
+    !isConfigOpen &&
+    allStudents.length > 0 &&
+    (activeDepartment === null || isDeptModalOpen);
 
   return (
     <Context.Provider value={value}>
       {children}
+      {showEntryGate && (
+        <DepartmentSelectOverlay
+          departments={departmentSummaries}
+          totalStudents={allStudents.length}
+          totalModules={catalog.modules.length}
+          currentSelection={activeDepartment}
+          closable={activeDepartment !== null}
+          onSelect={setActiveDepartment}
+          onClose={() => setIsDeptModalOpen(false)}
+        />
+      )}
       {isConfigOpen && (
         <SupabaseConfigModal
           onClose={() => setIsConfigOpen(false)}
@@ -360,7 +492,7 @@ export function StudentDataProvider({ children }: { children: React.ReactNode })
           }}
           onCleared={async () => {
             revisionRef.current = null;
-            setStudents([]);
+            setAllStudents([]);
             setCatalog(EMPTY_CATALOG);
             setIsConfigOpen(false);
             await refresh();
@@ -375,6 +507,178 @@ export function useStudentData() {
   const context = useContext(Context);
   if (!context) throw new Error('StudentDataProvider is required');
   return context;
+}
+
+function DepartmentSelectOverlay({
+  departments,
+  totalStudents,
+  totalModules,
+  currentSelection,
+  closable,
+  onSelect,
+  onClose,
+}: {
+  departments: DepartmentSummary[];
+  totalStudents: number;
+  totalModules: number;
+  currentSelection: string | null;
+  closable: boolean;
+  onSelect: (dept: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto print:hidden"
+      style={{
+        background:
+          'radial-gradient(circle at 18% 15%, rgba(255, 245, 230, 0.72) 0%, transparent 45%), radial-gradient(circle at 82% 20%, rgba(20, 124, 112, 0.24) 0%, transparent 45%), rgba(42, 30, 22, 0.56)',
+        backdropFilter: 'blur(16px)',
+        WebkitBackdropFilter: 'blur(16px)',
+      }}
+      onClick={(e) => {
+        if (closable && e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-4xl rounded-[30px] border border-[var(--glass-edge)] bg-[var(--surface)]/95 shadow-2xl overflow-hidden animate-[fadeIn_0.25s_ease-out] my-auto">
+        {/* Header */}
+        <div
+          className="px-6 sm:px-8 py-6 border-b border-[var(--line)] flex items-start justify-between gap-4"
+          style={{
+            background:
+              'linear-gradient(125deg, rgba(226, 238, 225, 0.72), rgba(248, 241, 232, 0.9) 70%)',
+          }}
+        >
+          <div className="flex items-start gap-4">
+            <div className="lc-brand-mark w-12 h-12">
+              <GraduationCap size={24} />
+            </div>
+            <div>
+              <p className="text-xs font-extrabold text-[#0d645b] tracking-tight">
+                동명대학교 AI 학습설계 어드바이징 · 교수자 포털
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-[var(--text)] tracking-tight mt-1">
+                담당 학과를 선택해 주세요
+              </h2>
+              <p className="text-xs sm:text-sm text-[var(--muted)] mt-1.5">
+                선택하신 학과의 지도 학생·모듈 이수·상담 워크리스트를 중심으로 화면이 구성됩니다.
+                입장 후에도 상단에서 언제든 학과를 전환할 수 있습니다.
+              </p>
+            </div>
+          </div>
+          {closable && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-full text-[var(--muted)] hover:bg-black/5 hover:text-[var(--text)]"
+              aria-label="닫기"
+            >
+              <X size={20} />
+            </button>
+          )}
+        </div>
+
+        {/* Department Cards */}
+        <div className="p-6 sm:p-8 space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {departments.map((dept) => {
+              const isSelected = currentSelection === dept.departmentName;
+              return (
+                <button
+                  key={dept.departmentName}
+                  type="button"
+                  onClick={() => onSelect(dept.departmentName)}
+                  className={`group text-left rounded-[20px] p-5 border transition-all flex flex-col justify-between gap-4 ${
+                    isSelected
+                      ? 'bg-[#fffdfa] border-[#147c70] ring-2 ring-[#147c70]/25 shadow-md'
+                      : 'bg-[#fffaf3]/90 border-[var(--line)] hover:border-[#147c70] hover:bg-[#fffdfa] hover:shadow-lg hover:-translate-y-0.5'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <span className="lc-badge lc-badge-teal text-[11px]">
+                        <Building2 size={11} />
+                        {dept.college}
+                      </span>
+                      {isSelected && (
+                        <span className="text-[11px] font-extrabold text-[#0d645b]">현재 선택</span>
+                      )}
+                    </div>
+                    <h3 className="text-lg font-extrabold text-[var(--text)] group-hover:text-[#0d645b] transition-colors">
+                      {dept.departmentName}
+                    </h3>
+                    <p className="text-xs text-[var(--muted)] mt-1.5 leading-relaxed line-clamp-2">
+                      {dept.description}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 pt-3 border-t border-[var(--line)]">
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="rounded-xl bg-[var(--surface-soft)]/70 py-2 px-1">
+                        <span className="flex items-center justify-center gap-0.5 text-[10px] text-[var(--muted)] font-bold">
+                          <Users size={10} /> 학생
+                        </span>
+                        <strong className="text-sm font-extrabold text-[var(--text)]">
+                          {dept.studentCount}명
+                        </strong>
+                      </div>
+                      <div className="rounded-xl bg-[var(--surface-soft)]/70 py-2 px-1">
+                        <span className="flex items-center justify-center gap-0.5 text-[10px] text-[var(--muted)] font-bold">
+                          <BookOpen size={10} /> 모듈
+                        </span>
+                        <strong className="text-sm font-extrabold text-[#0d645b]">
+                          {dept.moduleCount}개
+                        </strong>
+                      </div>
+                      <div className="rounded-xl bg-[var(--surface-soft)]/70 py-2 px-1">
+                        <span className="flex items-center justify-center gap-0.5 text-[10px] text-[var(--muted)] font-bold">
+                          <MessageSquare size={10} /> 상담
+                        </span>
+                        <strong className="text-sm font-extrabold text-[#c7502e]">
+                          {dept.openCounselingCount}건
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[11px] mb-1">
+                        <span className="text-[var(--muted)] font-semibold">평균 모듈 이수율</span>
+                        <span className="font-extrabold text-[#0d645b]">{dept.avgProgress}%</span>
+                      </div>
+                      <div className="lc-progress h-[6px]">
+                        <span style={{ width: `${dept.avgProgress}%`, background: '#147c70' }} />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1 text-xs font-extrabold text-[var(--primary)] group-hover:text-[#0d645b]">
+                      <span>이 학과로 입장하기</span>
+                      <ArrowRight size={14} className="group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* All Departments Mode */}
+          <div className="pt-2 border-t border-[var(--line)] flex flex-col sm:flex-row items-center justify-between gap-3">
+            <p className="text-xs text-[var(--muted)]">
+              교육과정 관리자이거나 전체 학과 현황을 함께 비교하시려면 통합 모드로 입장하세요.
+            </p>
+            <button
+              type="button"
+              onClick={() => onSelect('ALL')}
+              className={`lc-btn px-5 h-10 shrink-0 ${
+                currentSelection === 'ALL' ? 'lc-btn-accent' : ''
+              }`}
+            >
+              <Layers size={15} />
+              전체 학과 통합 보기 ({totalStudents}명 · {totalModules}개 모듈)
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function SupabaseConfigModal({
@@ -411,26 +715,26 @@ function SupabaseConfigModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#1b1410]/55 backdrop-blur-sm p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200">
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="p-2 rounded-lg bg-emerald-50 text-emerald-600">
+      <div className="w-full max-w-lg overflow-hidden rounded-[22px] border border-[var(--glass-edge)] bg-[var(--surface)] shadow-2xl">
+        <div className="px-6 py-4 border-b border-[var(--line)] flex items-center justify-between bg-[var(--surface-soft)]/70">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-[#147c70]/15 text-[#0d645b] flex items-center justify-center">
               <Database size={18} />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">Supabase 학사 DB 연결 설정</h3>
-              <p className="text-xs text-slate-500">학생용 웹앱과 동일한 Supabase 프로젝트를 연결합니다</p>
+              <h3 className="text-base font-extrabold text-[var(--text)]">Supabase 학사 DB 연결 설정</h3>
+              <p className="text-xs text-[var(--muted)]">학생용 웹앱과 동일한 Supabase 프로젝트를 연결합니다</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            className="p-1.5 rounded-full text-[var(--muted)] hover:bg-black/5 hover:text-[var(--text)]"
             aria-label="닫기"
           >
             <X size={20} />
@@ -438,29 +742,31 @@ function SupabaseConfigModal({
         </div>
 
         <div className="p-6 space-y-4 text-sm">
-          <div className="rounded-xl bg-blue-50 border border-blue-100 p-3.5 text-xs text-blue-900 space-y-1">
-            <p className="font-bold">연결 방법 (2가지 중 선택)</p>
-            <p>1. 아래 입력칸에 <strong>Project URL</strong>과 <strong>Anon/Publishable Key</strong>를 입력해 바로 연결 (현재 브라우저 저장)</p>
+          <div className="rounded-2xl bg-[#e3f5f1]/70 border border-[#bce4dc] p-3.5 text-xs text-[#0d645b] space-y-1">
+            <p className="font-bold">연결 방법</p>
             <p>
-              2. 프로젝트 루트의 <code className="bg-white px-1.5 py-0.5 rounded border border-blue-200">.env.local</code> 또는 Vercel 환경변수에{' '}
-              <code className="bg-white px-1 py-0.5 rounded border border-blue-200">VITE_SUPABASE_URL</code>,{' '}
-              <code className="bg-white px-1 py-0.5 rounded border border-blue-200">VITE_SUPABASE_ANON_KEY</code> 설정
+              1. 아래 입력칸에 <strong>Project URL</strong>과 <strong>Anon / Publishable Key</strong>를 입력해 바로 연결
+            </p>
+            <p>
+              2. 또는 <code className="bg-white/80 px-1.5 py-0.5 rounded">.env.local</code> / Vercel 환경변수에{' '}
+              <code className="bg-white/80 px-1.5 py-0.5 rounded">VITE_SUPABASE_URL</code>,{' '}
+              <code className="bg-white/80 px-1.5 py-0.5 rounded">VITE_SUPABASE_ANON_KEY</code> 설정
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">Supabase Project URL</label>
+            <label className="block text-xs font-bold text-[var(--muted)] mb-1.5">Supabase Project URL</label>
             <input
               type="text"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://xxxxxxxxxxxx.supabase.co"
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="lc-input w-full px-3.5 py-2.5"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+            <label className="block text-xs font-bold text-[var(--muted)] mb-1.5">
               Supabase Anon / Publishable Key
             </label>
             <input
@@ -468,30 +774,34 @@ function SupabaseConfigModal({
               value={anonKey}
               onChange={(e) => setAnonKey(e.target.value)}
               placeholder="sb_publishable_... 또는 eyJhbGciOi..."
-              className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="lc-input w-full px-3.5 py-2.5"
             />
           </div>
 
           {feedback && (
             <div
               role="alert"
-              className={`rounded-xl p-3 text-xs flex items-start gap-2 border ${
+              className={`rounded-2xl p-3 text-xs flex items-start gap-2 border ${
                 feedback.ok
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-red-50 border-red-200 text-red-700'
+                  ? 'bg-[#e5f7ef] border-[#c8eddc] text-[#0f6848]'
+                  : 'bg-[#ffe9ed] border-[#ffcbd5] text-[#8c2434]'
               }`}
             >
-              {feedback.ok ? <CheckCircle2 size={15} className="shrink-0 mt-0.5" /> : <AlertCircle size={15} className="shrink-0 mt-0.5" />}
+              {feedback.ok ? (
+                <CheckCircle2 size={15} className="shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle size={15} className="shrink-0 mt-0.5" />
+              )}
               <span>{feedback.text}</span>
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2 pt-2">
+          <div className="flex flex-wrap gap-2 pt-1">
             <button
               type="button"
               onClick={() => void handleSave()}
               disabled={testing}
-              className="flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2.5 px-4 font-bold text-sm transition disabled:opacity-50"
+              className="lc-btn lc-btn-accent flex-1 py-2.5"
             >
               {testing ? '연결 확인 중…' : '연결 테스트 및 저장'}
             </button>
@@ -502,7 +812,7 @@ function SupabaseConfigModal({
                   clearRuntimeSupabaseConfig();
                   void onCleared();
                 }}
-                className="rounded-xl border border-slate-200 hover:bg-red-50 hover:text-red-600 hover:border-red-200 px-4 py-2.5 text-xs font-semibold text-slate-600 flex items-center gap-1.5 transition"
+                className="lc-btn lc-btn-secondary px-4"
               >
                 <Unlink size={14} />
                 연결 해제
@@ -519,67 +829,29 @@ export function StudentSyncPanel() {
   const data = useStudentData();
   const isConnected = data.source === 'supabase' || data.source === 'supabase-api';
 
+  if (isConnected && !data.error) {
+    return null;
+  }
+
   return (
-    <section
-      className={`mb-5 rounded-2xl border p-4 text-sm transition-colors ${
-        isConnected
-          ? 'border-emerald-200 bg-white shadow-sm'
-          : 'border-amber-200 bg-amber-50/70 shadow-sm'
-      }`}
-      aria-label="Supabase 학사 데이터 동기화"
-    >
+    <section className="lc-panel mb-5 p-4 text-sm" aria-label="Supabase 학사 데이터 동기화">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-3">
-          <div
-            className={`p-2 rounded-xl mt-0.5 ${
-              isConnected ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-100 text-amber-700'
-            }`}
-          >
-            <Database size={18} />
+          <div className="w-9 h-9 rounded-full bg-[#fff3d7] text-[#a16a24] border border-[#f5dda6] flex items-center justify-center shrink-0 mt-0.5">
+            <Database size={17} />
           </div>
           <div>
-            <p className="font-bold text-slate-900 flex flex-wrap items-center gap-2">
-              <span>
-                Supabase 학사 DB ·{' '}
-                {isConnected ? (
-                  <span className="text-emerald-700">실시간 연결됨</span>
-                ) : (
-                  <span className="text-amber-800">연결 필요</span>
-                )}
-              </span>
-              {isConnected && (
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                  학생 {data.students.length}명
-                </span>
-              )}
-              {data.tableCounts && (
-                <span className="text-xs font-normal text-slate-500">
-                  학과 {data.tableCounts.departments} · 교과목 {data.tableCounts.courses} · 모듈{' '}
-                  {data.tableCounts.modules} · 수강내역 {data.tableCounts.enrollments.toLocaleString()}건 · 상담{' '}
-                  {data.tableCounts.counselingRecords}건
-                </span>
-              )}
+            <p className="font-extrabold text-[var(--text)]">
+              Supabase 학사 DB · {isConnected ? '동기화 경고' : '연결 필요'}
             </p>
-            <p className="mt-1 text-xs text-slate-600">
-              {isConnected
-                ? `연결 호스트: ${data.supabaseHost || 'Supabase'} · 화면이 열려 있으면 60초마다 자동 동기화됩니다${
-                    data.canWrite ? ' · 상담 기록 실시간 저장 가능' : ''
-                  }`
-                : '기존 구글시트 대신 선생님 Supabase의 학사 데이터(students, student_enrollments, academic_modules 등)를 연결합니다. 우측 [Supabase 연결 설정]을 눌러 URL과 Key를 입력하세요.'}
+            <p className="mt-0.5 text-xs text-[var(--muted)]">
+              {data.error ||
+                '우측 [Supabase 연결 설정] 버튼을 눌러 Project URL과 Publishable Key를 입력하면 학사 데이터가 즉시 연동됩니다.'}
             </p>
           </div>
         </div>
-
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={data.openConfigModal}
-            className={`rounded-xl px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 transition ${
-              isConnected
-                ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm'
-            }`}
-          >
+          <button type="button" onClick={data.openConfigModal} className="lc-btn lc-btn-accent">
             <Settings2 size={14} />
             Supabase 연결 설정
           </button>
@@ -587,26 +859,13 @@ export function StudentSyncPanel() {
             type="button"
             onClick={() => void data.refresh()}
             disabled={data.loading}
-            className="rounded-xl bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs font-bold text-white flex items-center gap-1.5 disabled:opacity-50 transition"
+            className="lc-btn lc-btn-secondary"
           >
             <RefreshCw size={14} className={data.loading ? 'animate-spin' : ''} />
-            {data.loading ? '동기화 중…' : '지금 동기화'}
+            {data.loading ? '확인 중…' : '다시 확인'}
           </button>
         </div>
       </div>
-
-      {isConnected && (
-        <p className="mt-2.5 text-[11px] text-slate-500" aria-live="polite">
-          최근 확인: {data.lastChecked ? new Date(data.lastChecked).toLocaleString('ko-KR') : '아직 없음'} ·
-          마지막 반영: {data.lastApplied ? new Date(data.lastApplied).toLocaleString('ko-KR') : '아직 없음'}
-        </p>
-      )}
-
-      {data.error && (
-        <p role="alert" className="mt-2.5 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
-          {data.error}
-        </p>
-      )}
     </section>
   );
 }

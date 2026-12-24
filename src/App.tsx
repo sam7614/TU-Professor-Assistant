@@ -1,13 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
 import {
   Users,
   LayoutDashboard,
-  MessageSquare,
   BarChart2,
   BrainCircuit,
-  Menu,
-  X,
   Database,
+  Search,
+  RefreshCw,
+  Settings2,
+  GraduationCap,
+  X,
+  Building2,
+  ChevronDown,
 } from 'lucide-react';
 import StudentModal from './components/StudentModal';
 import PrintableReport from './components/PrintableReport';
@@ -19,12 +23,35 @@ import ModuleAnalytics from './components/ModuleAnalytics';
 import { Student } from './types';
 import { StudentSyncPanel, useStudentData } from './StudentData';
 
+type ViewKey = 'dashboard' | 'students' | 'consultation' | 'analytics';
+
+const NAV_ITEMS: { key: ViewKey; label: string; shortLabel: string; icon: React.ReactNode }[] = [
+  { key: 'dashboard', label: '운영 대시보드', shortLabel: '대시보드', icon: <LayoutDashboard size={19} /> },
+  { key: 'students', label: '학생 관리', shortLabel: '학생', icon: <Users size={19} /> },
+  { key: 'consultation', label: '학습 · 진로 상담', shortLabel: '상담', icon: <BrainCircuit size={19} /> },
+  { key: 'analytics', label: '모듈 교육과정', shortLabel: '모듈', icon: <BarChart2 size={19} /> },
+];
+
 function App() {
-  const [currentView, setCurrentView] = useState<'dashboard' | 'students' | 'consultation' | 'analytics'>('dashboard');
-  const { students, source, openConfigModal } = useStudentData();
+  const [currentView, setCurrentView] = useState<ViewKey>('dashboard');
+  const {
+    students,
+    catalog,
+    source,
+    loading,
+    lastApplied,
+    activeDepartment,
+    openDepartmentSelector,
+    refresh,
+    openConfigModal,
+  } = useStudentData();
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchWrapRef = useRef<HTMLDivElement>(null);
+
   const selectedStudent = students.find((student) => student.id === selectedStudentId) || null;
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const isConnected = source === 'supabase' || source === 'supabase-api';
 
   const openCounselingCount = useMemo(
     () =>
@@ -37,8 +64,44 @@ function App() {
     [students]
   );
 
+  // Global search results (students + modules)
+  const searchResults = useMemo(() => {
+    const q = globalQuery.trim().toLowerCase();
+    if (!q) return { students: [], modules: [] };
+    const matchedStudents = students
+      .filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          s.studentId.toLowerCase().includes(q) ||
+          s.department.toLowerCase().includes(q) ||
+          s.module.toLowerCase().includes(q) ||
+          s.careerGoal.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+    const matchedModules = catalog.modules
+      .filter(
+        (m) =>
+          m.moduleName.toLowerCase().includes(q) ||
+          m.departmentName.toLowerCase().includes(q) ||
+          m.courseNames.some((c) => c.toLowerCase().includes(q))
+      )
+      .slice(0, 4);
+    return { students: matchedStudents, modules: matchedModules };
+  }, [globalQuery, students, catalog.modules]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
+
   const handleOpenModal = (student: Student) => {
     setSelectedStudentId(student.id);
+    setSearchFocused(false);
   };
 
   const handleCloseModal = () => {
@@ -49,246 +112,232 @@ function App() {
     window.print();
   };
 
-  const handleNavClick = (view: typeof currentView) => {
-    setCurrentView(view);
-    setIsMobileMenuOpen(false);
-  };
-
-  const isConnected = source === 'supabase' || source === 'supabase-api';
+  const showDropdown =
+    searchFocused &&
+    globalQuery.trim().length > 0 &&
+    (searchResults.students.length > 0 || searchResults.modules.length > 0);
 
   return (
     <>
-      <div className="flex h-screen overflow-hidden bg-gray-50 print:hidden text-slate-800 font-sans">
-        {/* Desktop Sidebar */}
-        <aside className="w-64 bg-white border-r border-gray-200 hidden lg:flex flex-col z-10 shadow-[4px_0_24px_rgba(0,0,0,0.02)]">
-          <div className="p-6">
-            <h1
-              className="text-xl font-bold text-blue-900 flex items-center gap-2 tracking-tight cursor-pointer"
-              onClick={() => setCurrentView('dashboard')}
+      <div className="lc-shell print:hidden">
+        {/* Desktop Floating Left Navigation Rail */}
+        <nav className="lc-nav lc-nav-rail" aria-label="주요 메뉴">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setCurrentView(item.key)}
+              aria-current={currentView === item.key ? 'page' : undefined}
+              title={item.label}
+              aria-label={item.label}
+              className="lc-nav-btn"
             >
-              <div className="bg-blue-600 p-1.5 rounded-lg text-white">
-                <LayoutDashboard size={20} />
-              </div>
-              TU 교수 지원
-            </h1>
-            <p className="text-xs text-gray-400 mt-2 font-medium ml-1">
-              AI 학습설계 어시스턴트 · Supabase 학사 연동
-            </p>
-          </div>
+              {item.icon}
+              {item.key === 'consultation' && openCounselingCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#c7502e] text-[#fffaf2] text-[10px] font-extrabold flex items-center justify-center shadow">
+                  {openCounselingCount > 99 ? '99+' : openCounselingCount}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
 
-          <nav className="flex-1 px-4 space-y-1.5">
+        {/* Mobile / Tablet Floating Bottom Dock */}
+        <nav className="lc-nav lc-nav-dock" aria-label="하단 메뉴">
+          {NAV_ITEMS.map((item) => (
             <button
-              onClick={() => setCurrentView('dashboard')}
-              className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all duration-200 ${
-                currentView === 'dashboard'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`}
+              key={item.key}
+              type="button"
+              onClick={() => setCurrentView(item.key)}
+              aria-current={currentView === item.key ? 'page' : undefined}
+              className="lc-nav-btn"
             >
-              <LayoutDashboard size={20} />
-              대시보드
-            </button>
-            <button
-              onClick={() => setCurrentView('students')}
-              className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all duration-200 ${
-                currentView === 'students'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`}
-            >
-              <Users size={20} />
-              학생 관리
-            </button>
-            <button
-              onClick={() => setCurrentView('consultation')}
-              className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all duration-200 ${
-                currentView === 'consultation'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`}
-            >
-              <BrainCircuit size={20} />
-              학습/진로 상담
-              {openCounselingCount > 0 && (
-                <span className="ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-sm">
+              <span>{item.shortLabel}</span>
+              {item.key === 'consultation' && openCounselingCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#c7502e] text-[#fffaf2] text-[10px] font-extrabold">
                   {openCounselingCount}
                 </span>
               )}
             </button>
-            <button
-              onClick={() => setCurrentView('analytics')}
-              className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all duration-200 ${
-                currentView === 'analytics'
-                  ? 'bg-blue-50 text-blue-700 shadow-sm'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-              }`}
-            >
-              <BarChart2 size={20} />
-              모듈 분석 통계
-            </button>
-          </nav>
+          ))}
+        </nav>
 
-          <div className="p-4 border-t border-gray-100 space-y-2">
+        {/* Floating Espresso Glass Topbar */}
+        <header className="lc-topbar">
+          <button
+            type="button"
+            onClick={() => setCurrentView('dashboard')}
+            className="flex items-center gap-2.5 text-left bg-transparent border-0 text-inherit p-0"
+          >
+            <span className="lc-brand-mark">
+              <GraduationCap size={21} />
+            </span>
+            <span>
+              <span className="block text-[15px] font-extrabold tracking-tight leading-tight">
+                TU 교수자 학습설계
+              </span>
+              <span className="block text-[11px] text-[#f2e3d2]/90">
+                동명대학교 · {activeDepartment && activeDepartment !== 'ALL' ? activeDepartment : '전체 학과 통합'}
+              </span>
+            </span>
+          </button>
+
+          {/* Global Search Capsule */}
+          <div ref={searchWrapRef} className="relative flex-1 min-w-[200px] max-w-[460px]">
+            <div className="lc-search-box">
+              <Search size={16} className="opacity-80 shrink-0" />
+              <input
+                type="text"
+                value={globalQuery}
+                onFocus={() => setSearchFocused(true)}
+                onChange={(e) => {
+                  setGlobalQuery(e.target.value);
+                  setSearchFocused(true);
+                }}
+                placeholder="학생 이름·학번·학과·모듈 통합 검색..."
+                aria-label="통합 검색"
+              />
+              {globalQuery && (
+                <button
+                  type="button"
+                  onClick={() => setGlobalQuery('')}
+                  className="p-1 rounded-full hover:bg-white/15 text-[#fffaf2]"
+                  aria-label="검색어 지우기"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            {showDropdown && (
+              <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-40 rounded-2xl border border-[var(--glass-edge)] bg-[var(--surface)] text-[var(--text)] shadow-2xl overflow-hidden">
+                {searchResults.students.length > 0 && (
+                  <div className="p-2">
+                    <p className="px-2.5 py-1 text-[11px] font-extrabold text-[var(--muted)]">
+                      지도 학생 ({searchResults.students.length})
+                    </p>
+                    {searchResults.students.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => handleOpenModal(s)}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[var(--primary-soft)] flex items-center justify-between gap-2 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-[var(--text)] truncate">
+                            {s.name}{' '}
+                            <span className="font-mono font-normal text-[var(--muted)]">
+                              ({s.studentId})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--muted)] truncate">
+                            {s.department} {s.grade}학년 · {s.module}
+                          </div>
+                        </div>
+                        <span className="lc-badge lc-badge-teal shrink-0">{s.progress}%</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {searchResults.modules.length > 0 && (
+                  <div className="p-2 border-t border-[var(--line)]">
+                    <p className="px-2.5 py-1 text-[11px] font-extrabold text-[var(--muted)]">
+                      모듈 교육과정 ({searchResults.modules.length})
+                    </p>
+                    {searchResults.modules.map((m) => (
+                      <button
+                        key={m.moduleId}
+                        type="button"
+                        onClick={() => {
+                          setCurrentView('analytics');
+                          setSearchFocused(false);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl hover:bg-[var(--primary-soft)] flex items-center justify-between gap-2 transition"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[var(--text)] truncate">{m.moduleName}</div>
+                          <div className="text-[11px] text-[var(--muted)] truncate">
+                            {m.departmentName} · {m.moduleType}
+                          </div>
+                        </div>
+                        <span className="lc-badge shrink-0">{m.totalCredits}학점</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Department Switcher + Supabase Status & Quick Actions */}
+          <div className="flex items-center gap-2">
+            {students.length > 0 && (
+              <button
+                type="button"
+                onClick={openDepartmentSelector}
+                className="lc-btn lc-btn-topbar text-xs"
+                title="담당 학과 변경"
+              >
+                <Building2 size={13} className="text-[#78e0c9]" />
+                <span>
+                  {activeDepartment && activeDepartment !== 'ALL' ? activeDepartment : '전체 학과'}
+                </span>
+                <ChevronDown size={13} className="opacity-75" />
+              </button>
+            )}
             <button
               type="button"
               onClick={openConfigModal}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition ${
-                isConnected
-                  ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                  : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-              }`}
+              className="lc-btn lc-btn-topbar text-xs"
+              title={lastApplied ? `최근 반영: ${new Date(lastApplied).toLocaleTimeString('ko-KR')}` : 'Supabase 연결 설정'}
             >
-              <Database size={15} />
-              {isConnected ? 'Supabase 연결됨' : 'Supabase 연결 설정'}
-            </button>
-            <div className="flex items-center gap-3 p-2 rounded-xl hover:bg-gray-50 transition-colors">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-md">
-                P
-              </div>
-              <div>
-                <p className="text-sm font-bold text-gray-900">지도교수</p>
-                <p className="text-xs text-gray-500">동명대학교 학사 어드바이징</p>
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Content Wrapper */}
-        <div className="flex-1 flex flex-col min-w-0">
-          {/* Mobile Header */}
-          <header className="lg:hidden bg-white border-b border-gray-200 px-4 py-3 flex justify-between items-center sticky top-0 z-20 shadow-sm">
-            <div
-              className="flex items-center gap-2 font-bold text-blue-900 cursor-pointer"
-              onClick={() => handleNavClick('dashboard')}
-            >
-              <div className="bg-blue-600 p-1.5 rounded-lg text-white">
-                <LayoutDashboard size={18} />
-              </div>
-              <span className="text-lg tracking-tight">TU 교수 지원</span>
-            </div>
-            <button
-              aria-label="메뉴 열기"
-              onClick={() => setIsMobileMenuOpen(true)}
-              className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors active:scale-95"
-            >
-              <Menu size={24} />
-            </button>
-          </header>
-
-          {/* Main Content Area */}
-          <main className="flex-1 overflow-y-auto h-full p-4 md:p-6 lg:p-8 custom-scrollbar relative">
-            <StudentSyncPanel />
-            {currentView === 'dashboard' && (
-              <Dashboard
-                onOpenStudentModal={handleOpenModal}
-                onViewAllStudents={() => setCurrentView('students')}
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isConnected ? 'bg-[#46d3a5] shadow-[0_0_8px_#46d3a5]' : 'bg-[#f5b041]'
+                }`}
               />
-            )}
-            {currentView === 'students' && (
-              <StudentManagement onOpenStudentModal={handleOpenModal} />
-            )}
-            {currentView === 'consultation' && <ConsultationAdvisor />}
-            {currentView === 'analytics' && <ModuleAnalytics />}
-          </main>
-        </div>
-
-        {/* Mobile Menu Overlay */}
-        {isMobileMenuOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden">
-            <div
-              className="fixed inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
-              onClick={() => setIsMobileMenuOpen(false)}
-            ></div>
-
-            <div className="fixed inset-y-0 right-0 w-72 bg-white shadow-2xl flex flex-col animate-[slideLeft_0.3s_ease-out]">
-              <div className="p-4 border-b border-gray-100 flex justify-between items-center">
-                <h2 className="font-bold text-gray-900 text-lg">메뉴</h2>
-                <button
-                  aria-label="메뉴 닫기"
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className="p-2 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-full transition"
-                >
-                  <X size={24} />
-                </button>
-              </div>
-
-              <div className="p-4 border-b border-gray-100 bg-gray-50/50">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-md">
-                    P
-                  </div>
-                  <div>
-                    <p className="text-sm font-bold text-gray-900">지도교수</p>
-                    <p className="text-xs text-gray-500">동명대학교 학사 어드바이징</p>
-                  </div>
-                </div>
-              </div>
-
-              <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
-                <button
-                  onClick={() => handleNavClick('dashboard')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all ${
-                    currentView === 'dashboard'
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  <LayoutDashboard size={20} />
-                  대시보드
-                </button>
-                <button
-                  onClick={() => handleNavClick('students')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all ${
-                    currentView === 'students'
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  <Users size={20} />
-                  학생 관리
-                </button>
-                <button
-                  onClick={() => handleNavClick('consultation')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all ${
-                    currentView === 'consultation'
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  <BrainCircuit size={20} />
-                  학습/진로 상담
-                  {openCounselingCount > 0 && (
-                    <span className="ml-auto bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                      {openCounselingCount}
-                    </span>
-                  )}
-                </button>
-                <button
-                  onClick={() => handleNavClick('analytics')}
-                  className={`w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl transition-all ${
-                    currentView === 'analytics'
-                      ? 'bg-blue-50 text-blue-700'
-                      : 'text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  <BarChart2 size={20} />
-                  모듈 분석 통계
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    openConfigModal();
-                  }}
-                  className="w-full flex items-center gap-3 px-4 py-3 font-semibold rounded-xl text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition-all"
-                >
-                  <MessageSquare size={20} />
-                  Supabase 연결 설정
-                </button>
-              </nav>
-            </div>
+              <Database size={13} />
+              <span className="hidden md:inline">
+                {isConnected ? `Supabase · ${students.length}명` : 'Supabase 연결'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              disabled={loading}
+              className="lc-btn lc-btn-topbar w-9 h-9 p-0"
+              title="지금 동기화"
+              aria-label="지금 동기화"
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            </button>
+            <button
+              type="button"
+              onClick={openConfigModal}
+              className="lc-btn lc-btn-topbar w-9 h-9 p-0 hidden sm:inline-flex"
+              title="Supabase 설정"
+              aria-label="Supabase 설정"
+            >
+              <Settings2 size={14} />
+            </button>
           </div>
-        )}
+        </header>
+
+        {/* Main Frosted Glass Canvas */}
+        <main className="lc-main">
+          <StudentSyncPanel />
+          {currentView === 'dashboard' && (
+            <Dashboard
+              onOpenStudentModal={handleOpenModal}
+              onViewAllStudents={() => setCurrentView('students')}
+            />
+          )}
+          {currentView === 'students' && (
+            <StudentManagement onOpenStudentModal={handleOpenModal} />
+          )}
+          {currentView === 'consultation' && <ConsultationAdvisor />}
+          {currentView === 'analytics' && <ModuleAnalytics />}
+        </main>
       </div>
 
       {selectedStudent && (
