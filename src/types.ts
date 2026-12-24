@@ -1,4 +1,3 @@
-
 import React from 'react';
 import type { SimulationNodeDatum } from 'd3';
 
@@ -10,19 +9,161 @@ export interface AiSummary {
   overallSentiment: 'Positive' | 'Neutral' | 'Concern';
 }
 
+export interface AcademicDepartment {
+  deptCode: string;
+  departmentName: string;
+  college: string;
+  deptType: 'major_dept' | 'general_college' | 'extra_center' | string;
+  description: string;
+}
+
+export interface AcademicCourse {
+  courseCode: string;
+  courseName: string;
+  deptCode: string;
+  departmentName: string;
+  category: 'major' | 'general' | 'extra' | string;
+  subCategory: string;
+  credits: number;
+  targetYear: number;
+  targetSemester: number;
+  primaryModuleName: string;
+  isActive: boolean;
+}
+
+export interface AcademicModule {
+  moduleId: string;
+  deptCode: string;
+  departmentName: string;
+  college: string;
+  moduleName: string;
+  moduleType: string;
+  totalCredits: number;
+  description: string;
+  tags: string[];
+  industryTrend: string;
+  hiringPlan: string;
+  colorClass: string;
+  courseCodes: string[];
+  courseNames: string[];
+}
+
+export interface AcademicCatalog {
+  departments: AcademicDepartment[];
+  courses: AcademicCourse[];
+  modules: AcademicModule[];
+}
+
+export interface StudentEnrollmentRecord {
+  id?: string;
+  studentNo: string;
+  semester: string;
+  courseCode: string;
+  courseName: string;
+  category: 'major' | 'general' | 'extra' | string;
+  subCategory: string;
+  credits: number;
+  moduleName: string;
+  status: 'completed' | 'taking' | 'planned' | string;
+  gradeLetter: string | null;
+  gradePoint: number | null;
+  dataSource: string;
+}
+
+export interface ModuleSubjectStatus {
+  name: string;
+  status: 'completed' | 'taking' | 'remaining' | string;
+}
+
+export interface StudentModuleProgressRecord {
+  id?: string;
+  studentNo: string;
+  moduleName: string;
+  department: string;
+  moduleType: string;
+  status: 'completed' | 'in_progress' | 'recommended' | string;
+  completedSemester?: string | null;
+  subjects: ModuleSubjectStatus[];
+  dataSource: string;
+}
+
+export interface StudentProfileRecord {
+  major: string;
+  interests: string;
+  aptitude: string;
+  careerGoal: string;
+  memo: string;
+  updatedAt?: string;
+}
+
+export interface CurriculumPlanTrack {
+  id?: number | string;
+  title: string;
+  description?: string;
+  subjects: { id?: string; code?: string; name: string; credit?: number; type?: string }[];
+}
+
+export interface CurriculumPlanRecord {
+  id: string;
+  studentNo: string;
+  planName: string;
+  degreeType: 'self_module' | 'double' | 'minor' | 'self_major' | string;
+  tracks: CurriculumPlanTrack[];
+  totalCredits: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ModuleCartRecord {
+  id: string;
+  studentNo: string;
+  category: string;
+  title: string;
+  credits: number;
+  description: string;
+  subjects: string[];
+  applicationStatus: 'saved' | 'applied' | string;
+  appliedAt?: string | null;
+  createdAt?: string;
+}
+
+export interface CounselingRecord {
+  id: string;
+  studentNo: string;
+  title: string;
+  content: string;
+  status: '접수' | '진행중' | '완료';
+  requestedDate: string;
+  dataSource: string;
+  createdAt?: string;
+}
+
 export interface Student {
   college?: string;
   departmentId?: string;
   moduleId?: string;
   curriculumVersion?: string;
   gradedCredits?: number;
-  courseRecords?: {courseRowId: string; status: 'completed'|'failed'|'in-progress'|'planned'; gradePoint: number|null}[];
+  courseRecords?: { courseRowId: string; status: 'completed' | 'failed' | 'in-progress' | 'planned'; gradePoint: number | null }[];
+
+  // Supabase 학사 연동 확장 필드
+  admissionYear?: number;
+  enrollmentStatus?: string;
+  takingCredits?: number;
+  dataSource?: string;
+  sisSyncedAt?: string;
+  enrollments?: StudentEnrollmentRecord[];
+  moduleProgressList?: StudentModuleProgressRecord[];
+  profile?: StudentProfileRecord;
+  curriculumPlans?: CurriculumPlanRecord[];
+  cartItems?: ModuleCartRecord[];
+  counselingRecords?: CounselingRecord[];
 
   id: string;
   name: string;
   studentId: string;
   department: string;
-  grade: number; // Added grade field
+  grade: number;
   module: string;
   progress: number;
   lastConsultation: string | null;
@@ -35,18 +176,18 @@ export interface Student {
   analysis: string;
   email: string;
   phone: string;
-  
-  // New Analytics Fields
-  attendance: number; // 0-100
+
+  // Analytics Fields
+  attendance: number;
   midtermScore: number;
   finalScore: number;
   assignmentScore: number;
   projectScore: number;
-  participationScore: number; // 0-100 (In-class)
-  socialScore: number; // 0-100 (Peer network)
+  participationScore: number;
+  socialScore: number;
   careerGoal: string;
-  peerGroup: string[]; // Names of close friends/collaborators
-  consultationTopics: string[]; // Suggested topics
+  peerGroup: string[];
+  consultationTopics: string[];
 
   // AI Detailed Analysis
   aiSummary: AiSummary;
@@ -69,7 +210,7 @@ export interface ChartData {
 }
 
 export interface Message {
-  id: number;
+  id: number | string;
   sender: string;
   content: string;
   time: string;
@@ -81,21 +222,22 @@ export interface Message {
 export interface NetworkNode extends SimulationNodeDatum {
   id: string;
   name: string;
-  val: number; // Node size (participation)
-  group: number; // Color group
-  grade: number; // Grade level (1-4)
+  val: number;
+  group: number;
+  grade: number;
+  department?: string;
 }
 
 export interface NetworkLink {
   source: string;
   target: string;
-  value: number; // Link thickness (interaction frequency)
+  value: number;
 }
 
 export interface CompanyInfo {
-  keyRole: string;      // 중요직무
-  coreIndustry: string; // 핵심산업
-  mainProducts: string; // 주요생산품
+  keyRole: string;
+  coreIndustry: string;
+  mainProducts: string;
 }
 
 export interface EmploymentInterview {
@@ -106,6 +248,6 @@ export interface EmploymentInterview {
   company: string;
   role: string;
   interviewQuote: string;
-  avatarUrl: string; // URL for caricature
-  companyInfo: CompanyInfo; // Detailed company info
+  avatarUrl: string;
+  companyInfo: CompanyInfo;
 }

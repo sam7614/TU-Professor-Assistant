@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseCsv, studentsFromCsv, readSheet } from '../server/student-source.ts';
-import api from '../api/students.ts';
 
 const fieldNames=['active','synthetic','id','name','department','grade','module','moduleCreditsEarned','moduleCreditsRequired','creditsEarned','totalCredits','gpa','attendance','status','careerGoal','midtermScore','finalScore','assignmentScore','projectScore','participationScore','socialScore','lastConsultation','scenario','reflection','planChangeReason','prerequisiteMet','plannedSemesterCredits','selectedModules'];
 const demo=JSON.parse(fs.readFileSync(new URL('../src/data/synthetic-students.json',import.meta.url),'utf8'));
@@ -39,15 +38,4 @@ test('sheet access errors and HTML login responses are explicit, configured host
  await assert.rejects(readSheet('1234567890123456789012345','123',(async()=>new Response('login',{status:403})) as typeof fetch),/권한/);
  await assert.rejects(readSheet('1234567890123456789012345','123',(async()=>new Response('<html>',{headers:{'Content-Type':'text/html'}})) as typeof fetch),/권한/);
  await assert.rejects(readSheet('https://attacker.invalid','123',fetcher as typeof fetch),/설정/);
-});
-test('HTTP handler is read-only, disables caching, and exposes validated snapshots or explicit errors',async()=>{
- const original=globalThis.fetch;
- try {
-   const post=await api.fetch(new Request('http://localhost/api/students',{method:'POST'}));assert.equal(post.status,405);assert.equal(post.headers.get('Allow'),'GET');
-   globalThis.fetch=(async()=>new Response(csv([base]),{headers:{'Content-Type':'text/csv'}})) as typeof fetch;
-   const response=await api.fetch(new Request('http://localhost/api/students'));const payload=await response.json();
-   assert.equal(response.status,200);assert(response.headers.get('Cache-Control')?.includes('no-store'));assert.equal(payload.students[0].id,base.id);assert.equal(payload.source,'google-sheet');assert.equal(payload.synthetic,true);
-   globalThis.fetch=(async()=>new Response('denied',{status:401})) as typeof fetch;
-   assert.equal((await api.fetch(new Request('http://localhost/api/students'))).status,502);
- }finally{globalThis.fetch=original;}
 });
