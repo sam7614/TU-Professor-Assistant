@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as d3 from 'd3';
 import {
   Radar,
@@ -29,6 +29,9 @@ import {
   Users,
   Filter,
   Database,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
 } from 'lucide-react';
 import { useStudentData } from '../StudentData';
 import { NetworkNode, NetworkLink } from '../types';
@@ -38,6 +41,311 @@ interface NetworkGraphProps {
   links: NetworkLink[];
   onNodeClick: (studentId: string) => void;
 }
+
+const NODE_COLORS = ['#147c70', '#c7502e', '#6953a4'];
+
+const CohortNetworkGraph: React.FC<NetworkGraphProps> = React.memo(({ nodes, links, onNodeClick }) => {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const zoomApiRef = useRef<{
+    zoomIn: () => void;
+    zoomOut: () => void;
+    fitAll: () => void;
+  } | null>(null);
+  const [tooltipContent, setTooltipContent] = useState<{
+    name: string;
+    val: number;
+    grade: number;
+    department?: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!svgRef.current || !containerRef.current) return;
+    if (nodes.length === 0) {
+      d3.select(svgRef.current).selectAll('*').remove();
+      return;
+    }
+
+    const container = containerRef.current;
+    const width = Math.max(640, container.clientWidth || 960);
+    const height = Math.max(620, container.clientHeight || 680);
+
+    d3.select(svgRef.current).selectAll('*').remove();
+
+    const svg = d3
+      .select(svgRef.current)
+      .attr('width', '100%')
+      .attr('height', '100%')
+      .attr('viewBox', `0 0 ${width} ${height}`);
+
+    const graphLayer = svg.append('g').attr('class', 'graph-layer');
+
+    const simulationNodes: NetworkNode[] = nodes.map((n) => ({ ...n }));
+    const simulationLinks: any[] = links.map((l) => ({ ...l }));
+
+    const isSmall = simulationNodes.length <= 16;
+    const nodeRadius = (d: NetworkNode) =>
+      isSmall ? Math.max(15, Math.min(22, d.val * 1.15)) : Math.max(10, Math.min(16, d.val * 0.85));
+
+    const simulation = d3
+      .forceSimulation<NetworkNode>(simulationNodes)
+      .force(
+        'link',
+        d3
+          .forceLink<NetworkNode, NetworkLink>(simulationLinks)
+          .id((d) => d.id)
+          .distance(isSmall ? 145 : 95)
+          .strength(0.55)
+      )
+      .force('charge', d3.forceManyBody().strength(isSmall ? -520 : -280))
+      .force('center', d3.forceCenter(width / 2, height / 2))
+      .force('x', d3.forceX(width / 2).strength(0.06))
+      .force('y', d3.forceY(height / 2).strength(0.08))
+      .force(
+        'collide',
+        d3.forceCollide<NetworkNode>().radius((d) => nodeRadius(d) + (isSmall ? 40 : 28)).iterations(3)
+      );
+
+    // Pre-stabilize layout so nodes & edges appear cleanly arranged immediately
+    simulation.stop();
+    for (let i = 0; i < 180; i++) {
+      simulation.tick();
+    }
+
+    const link = graphLayer
+      .append('g')
+      .attr('stroke', '#9e8469')
+      .attr('stroke-opacity', 0.72)
+      .attr('stroke-linecap', 'round')
+      .selectAll('line')
+      .data(simulationLinks)
+      .join('line')
+      .attr('stroke-width', isSmall ? 2.2 : 1.5);
+
+    const nodeGroup = graphLayer
+      .append('g')
+      .selectAll<SVGGElement, NetworkNode>('g')
+      .data(simulationNodes)
+      .join('g')
+      .style('cursor', 'pointer');
+
+    nodeGroup
+      .append('circle')
+      .attr('r', (d) => nodeRadius(d))
+      .attr('fill', (d) => NODE_COLORS[(d.group - 1) % NODE_COLORS.length])
+      .attr('stroke', '#fffaf2')
+      .attr('stroke-width', 2.5)
+      .style('filter', 'drop-shadow(0 3px 6px rgba(52, 41, 35, 0.16))');
+
+    nodeGroup
+      .append('text')
+      .text((d) => d.name)
+      .attr('text-anchor', 'middle')
+      .attr('y', (d) => nodeRadius(d) + 16)
+      .attr('font-size', isSmall ? '13px' : '11.5px')
+      .attr('font-weight', '700')
+      .attr('fill', '#26201b')
+      .style('paint-order', 'stroke')
+      .style('stroke', '#fffaf3')
+      .style('stroke-width', '4px')
+      .style('stroke-linejoin', 'round')
+      .style('pointer-events', 'none');
+
+    const updatePositions = () => {
+      link
+        .attr('x1', (d: any) => d.source.x ?? 0)
+        .attr('y1', (d: any) => d.source.y ?? 0)
+        .attr('x2', (d: any) => d.target.x ?? 0)
+        .attr('y2', (d: any) => d.target.y ?? 0);
+
+      nodeGroup.attr('transform', (d) => `translate(${d.x ?? 0},${d.y ?? 0})`);
+    };
+
+    updatePositions();
+
+    const zoom = d3
+      .zoom<SVGSVGElement, unknown>()
+      .scaleExtent([0.35, 3])
+      .on('zoom', (event) => {
+        graphLayer.attr('transform', event.transform.toString());
+      });
+
+    svg.call(zoom);
+
+    const fitAll = (animate = true) => {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const n of simulationNodes) {
+        const r = nodeRadius(n) + 36;
+        const x = n.x ?? width / 2;
+        const y = n.y ?? height / 2;
+        if (x - r < minX) minX = x - r;
+        if (x + r > maxX) maxX = x + r;
+        if (y - r < minY) minY = y - r;
+        if (y + r > maxY) maxY = y + r;
+      }
+      if (!Number.isFinite(minX)) return;
+      const boundsW = Math.max(120, maxX - minX);
+      const boundsH = Math.max(120, maxY - minY);
+      const pad = 44;
+      const scale = Math.min(
+        1.45,
+        Math.max(0.45, Math.min((width - pad * 2) / boundsW, (height - pad * 2) / boundsH))
+      );
+      const midX = (minX + maxX) / 2;
+      const midY = (minY + maxY) / 2;
+      const transform = d3.zoomIdentity
+        .translate(width / 2 - midX * scale, height / 2 - midY * scale)
+        .scale(scale);
+
+      if (animate) {
+        svg.transition().duration(320).call(zoom.transform, transform);
+      } else {
+        svg.call(zoom.transform, transform);
+      }
+    };
+
+    fitAll(false);
+
+    zoomApiRef.current = {
+      zoomIn: () => svg.transition().duration(200).call(zoom.scaleBy, 1.25),
+      zoomOut: () => svg.transition().duration(200).call(zoom.scaleBy, 0.8),
+      fitAll: () => fitAll(true),
+    };
+
+    nodeGroup.call(
+      d3
+        .drag<SVGGElement, NetworkNode>()
+        .on('start', (event, d) => {
+          if (!event.active) simulation.alphaTarget(0.25).restart();
+          d.fx = d.x;
+          d.fy = d.y;
+        })
+        .on('drag', (event, d) => {
+          d.fx = event.x;
+          d.fy = event.y;
+        })
+        .on('end', (event, d) => {
+          if (!event.active) simulation.alphaTarget(0);
+          d.fx = null;
+          d.fy = null;
+        })
+    );
+
+    nodeGroup
+      .on('mouseover', (event, d) => {
+        setTooltipContent({
+          name: d.name,
+          val: d.val,
+          grade: d.grade,
+          department: d.department,
+          x: event.clientX,
+          y: event.clientY,
+        });
+        if (event.currentTarget instanceof SVGGElement) {
+          d3.select(event.currentTarget)
+            .select('circle')
+            .attr('stroke', '#342923')
+            .attr('stroke-width', 3.5);
+        }
+      })
+      .on('mousemove', (event, d) => {
+        setTooltipContent({
+          name: d.name,
+          val: d.val,
+          grade: d.grade,
+          department: d.department,
+          x: event.clientX,
+          y: event.clientY,
+        });
+      })
+      .on('mouseout', (event) => {
+        setTooltipContent(null);
+        if (event.currentTarget instanceof SVGGElement) {
+          d3.select(event.currentTarget)
+            .select('circle')
+            .attr('stroke', '#fffaf2')
+            .attr('stroke-width', 2.5);
+        }
+      })
+      .on('click', (_event, d) => {
+        onNodeClick(d.id);
+      });
+
+    simulation.on('tick', updatePositions);
+
+    return () => {
+      simulation.stop();
+    };
+  }, [nodes, links, onNodeClick]);
+
+  return (
+    <div
+      className="relative w-full h-[640px] lg:h-[740px] bg-[#fffaf3]/80 rounded-2xl overflow-hidden border border-[var(--line)]"
+      ref={containerRef}
+    >
+      {/* Zoom / Fit Floating Controls */}
+      <div className="absolute top-3.5 right-3.5 z-10 flex items-center gap-1.5 bg-[#fffaf3]/95 backdrop-blur p-1.5 rounded-full border border-[var(--line)] shadow-sm">
+        <button
+          type="button"
+          onClick={() => zoomApiRef.current?.zoomIn()}
+          className="w-8 h-8 rounded-full hover:bg-[var(--primary-soft)] text-[var(--text)] flex items-center justify-center transition"
+          title="확대"
+          aria-label="확대"
+        >
+          <ZoomIn size={16} />
+        </button>
+        <button
+          type="button"
+          onClick={() => zoomApiRef.current?.zoomOut()}
+          className="w-8 h-8 rounded-full hover:bg-[var(--primary-soft)] text-[var(--text)] flex items-center justify-center transition"
+          title="축소"
+          aria-label="축소"
+        >
+          <ZoomOut size={16} />
+        </button>
+        <button
+          type="button"
+          onClick={() => zoomApiRef.current?.fitAll()}
+          className="px-2.5 h-8 rounded-full hover:bg-[var(--primary-soft)] text-[var(--text)] text-xs font-bold flex items-center gap-1 transition"
+          title="전체 노드 화면에 맞추기"
+        >
+          <Maximize2 size={13} />
+          전체 맞추기
+        </button>
+      </div>
+
+      {/* Subtle Interaction Hint */}
+      <div className="absolute bottom-3.5 left-4 z-10 pointer-events-none text-[11px] font-semibold text-[var(--muted)] bg-[#fffaf3]/85 px-3 py-1 rounded-full border border-[var(--line)]">
+        마우스 휠로 확대/축소 · 배경 드래그로 이동 · 노드 클릭 시 개별 학생 분석 이동
+      </div>
+
+      {nodes.length === 0 ? (
+        <div className="w-full h-full flex items-center justify-center text-[var(--muted)] text-sm">
+          해당 학년의 데이터가 없습니다.
+        </div>
+      ) : (
+        <svg ref={svgRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      )}
+
+      {tooltipContent && (
+        <div
+          className="fixed z-50 bg-[#342923] text-[#fffaf2] text-xs p-3 rounded-xl shadow-xl pointer-events-none transform -translate-x-1/2 -translate-y-full mt-[-14px] min-w-[140px]"
+          style={{ left: tooltipContent.x, top: tooltipContent.y }}
+        >
+          <p className="font-extrabold text-sm">{tooltipContent.name}</p>
+          <p className="opacity-85 text-[11px]">
+            {tooltipContent.department} · {tooltipContent.grade}학년
+          </p>
+        </div>
+      )}
+    </div>
+  );
+});
 
 const ConsultationAdvisor: React.FC = () => {
   const {
@@ -56,6 +364,11 @@ const ConsultationAdvisor: React.FC = () => {
       setSelectedStudentId(STUDENTS[0].id);
     }
   }, [STUDENTS, selectedStudentId]);
+
+  const handleSelectNode = useCallback((id: string) => {
+    setSelectedStudentId(id);
+    setActiveView('individual');
+  }, []);
 
   if (STUDENTS.length === 0) {
     return (
@@ -128,181 +441,6 @@ const ConsultationAdvisor: React.FC = () => {
   );
 
   const uniqueDepartments = Array.from(new Set(STUDENTS.map((s) => s.department)));
-
-  const NetworkGraph: React.FC<NetworkGraphProps> = ({ nodes, links, onNodeClick }) => {
-    const svgRef = useRef<SVGSVGElement>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const [tooltipContent, setTooltipContent] = useState<{
-      name: string;
-      val: number;
-      grade: number;
-      department?: string;
-      x: number;
-      y: number;
-    } | null>(null);
-
-    useEffect(() => {
-      if (!svgRef.current || !containerRef.current) return;
-      const width = containerRef.current.clientWidth;
-      const height = containerRef.current.clientHeight;
-      d3.select(svgRef.current).selectAll('*').remove();
-
-      const svg = d3
-        .select(svgRef.current)
-        .attr('width', width)
-        .attr('height', height)
-        .attr('viewBox', [0, 0, width, height]);
-
-      const simulationNodes = JSON.parse(JSON.stringify(nodes));
-      const simulationLinks = JSON.parse(JSON.stringify(links));
-
-      const simulation = d3
-        .forceSimulation<NetworkNode>(simulationNodes)
-        .force('link', d3.forceLink<NetworkNode, NetworkLink>(simulationLinks).id((d) => d.id).distance(100))
-        .force('charge', d3.forceManyBody().strength(-240))
-        .force('center', d3.forceCenter(width / 2, height / 2))
-        .force('collide', d3.forceCollide<NetworkNode>().radius((d) => d.val * 1.1 + 10));
-
-      const link = svg
-        .append('g')
-        .attr('stroke', '#b59d84')
-        .attr('stroke-opacity', 0.55)
-        .selectAll('line')
-        .data(simulationLinks)
-        .join('line')
-        .attr('stroke-width', 1.4);
-
-      const node = svg
-        .append('g')
-        .attr('stroke', '#fffaf2')
-        .attr('stroke-width', 2)
-        .selectAll('circle')
-        .data(simulationNodes)
-        .join('circle')
-        .attr('r', (d: any) => Math.max(7, d.val * 0.8))
-        .attr('fill', (d: any) => (d.group === 1 ? '#147c70' : d.group === 2 ? '#c7502e' : '#6953a4'))
-        .call(
-          d3
-            .drag<SVGCircleElement, NetworkNode>()
-            .on('start', (event: any) => {
-              if (!event.active) simulation.alphaTarget(0.3).restart();
-              event.subject.fx = event.subject.x;
-              event.subject.fy = event.subject.y;
-            })
-            .on('drag', (event: any) => {
-              event.subject.fx = event.x;
-              event.subject.fy = event.y;
-            })
-            .on('end', (event: any) => {
-              if (!event.active) simulation.alphaTarget(0);
-              event.subject.fx = null;
-              event.subject.fy = null;
-            }) as any
-        );
-
-      const label = svg
-        .append('g')
-        .selectAll('text')
-        .data(simulationNodes)
-        .join('text')
-        .text((d: any) => d.name)
-        .attr('font-size', '11px')
-        .attr('font-weight', '700')
-        .attr('dx', 12)
-        .attr('dy', 4)
-        .attr('fill', '#26201b');
-
-      node
-        .on('mouseover', (event, d: any) => {
-          setTooltipContent({
-            name: d.name,
-            val: d.val,
-            grade: d.grade,
-            department: d.department,
-            x: event.pageX,
-            y: event.pageY,
-          });
-          if (event.currentTarget instanceof SVGCircleElement) {
-            d3.select(event.currentTarget).attr('stroke', '#342923').attr('stroke-width', 3);
-          }
-        })
-        .on('mouseout', (event) => {
-          setTooltipContent(null);
-          if (event.currentTarget instanceof SVGCircleElement) {
-            d3.select(event.currentTarget).attr('stroke', '#fffaf2').attr('stroke-width', 2);
-          }
-        })
-        .on('click', (_event, d: any) => {
-          onNodeClick(d.id);
-        });
-
-      simulation.on('tick', () => {
-        link
-          .attr('x1', (d: any) => d.source.x)
-          .attr('y1', (d: any) => d.source.y)
-          .attr('x2', (d: any) => d.target.x)
-          .attr('y2', (d: any) => d.target.y);
-
-        node
-          .attr('cx', (d: any) => Math.max(20, Math.min(width - 20, d.x)))
-          .attr('cy', (d: any) => Math.max(20, Math.min(height - 20, d.y)));
-
-        label
-          .attr('x', (d: any) => Math.max(20, Math.min(width - 20, d.x)))
-          .attr('y', (d: any) => Math.max(20, Math.min(height - 20, d.y)));
-      });
-
-      return () => {
-        simulation.stop();
-      };
-    }, [nodes, links, onNodeClick]);
-
-    return (
-      <div
-        className="relative w-full h-full bg-[#fffaf3]/75 rounded-2xl overflow-hidden border border-[var(--line)]"
-        ref={containerRef}
-      >
-        <div className="absolute top-4 left-4 z-10 bg-[#fffaf3]/90 backdrop-blur p-3 rounded-xl border border-[var(--line)] shadow-sm pointer-events-none">
-          <h4 className="text-sm font-extrabold text-[var(--text)] flex items-center gap-2">
-            <Share2 size={15} className="text-[#147c70]" />
-            학과 · 학년 코호트 맵
-          </h4>
-          <p className="text-xs text-[var(--muted)] mt-1">노드 클릭 시 개별 학생 상담 화면으로 이동합니다.</p>
-          <div className="mt-2 flex flex-wrap gap-2.5">
-            {uniqueDepartments.slice(0, 3).map((dept, i) => (
-              <div key={dept} className="flex items-center gap-1 text-[10.5px] font-bold">
-                <span
-                  className="w-2.5 h-2.5 rounded-full"
-                  style={{ background: i === 0 ? '#147c70' : i === 1 ? '#c7502e' : '#6953a4' }}
-                />
-                {dept}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {nodes.length === 0 ? (
-          <div className="w-full h-full flex items-center justify-center text-[var(--muted)] text-sm">
-            해당 학년의 데이터가 없습니다.
-          </div>
-        ) : (
-          <svg ref={svgRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-        )}
-
-        {tooltipContent && (
-          <div
-            className="fixed z-50 bg-[#342923] text-[#fffaf2] text-xs p-3 rounded-xl shadow-xl pointer-events-none transform -translate-x-1/2 -translate-y-full mt-[-10px] min-w-[140px]"
-            style={{ left: tooltipContent.x, top: tooltipContent.y }}
-          >
-            <p className="font-extrabold text-sm">{tooltipContent.name}</p>
-            <p className="opacity-85 text-[11px]">
-              {tooltipContent.department} · {tooltipContent.grade}학년
-            </p>
-          </div>
-        )}
-      </div>
-    );
-  };
 
   return (
     <div className="space-y-5 animate-[fadeIn_0.3s_ease-out]">
@@ -634,23 +772,35 @@ const ConsultationAdvisor: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex gap-2 mb-4">
-                <span className="lc-badge lc-badge-teal">
-                  표시 학생 {filteredNetworkNodes.length}명
-                </span>
-                <span className="lc-badge">코호트 연결 {filteredNetworkLinks.length}개</span>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="lc-badge lc-badge-teal">
+                    표시 학생 {filteredNetworkNodes.length}명
+                  </span>
+                  <span className="lc-badge">코호트 연결 {filteredNetworkLinks.length}개</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-bold text-[var(--text)]">
+                  <span className="inline-flex items-center gap-1 text-[var(--muted)]">
+                    <Share2 size={13} className="text-[#147c70]" />
+                    범례:
+                  </span>
+                  {uniqueDepartments.slice(0, 3).map((dept, i) => (
+                    <span key={dept} className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full"
+                        style={{ background: NODE_COLORS[i % NODE_COLORS.length] }}
+                      />
+                      {dept}
+                    </span>
+                  ))}
+                </div>
               </div>
 
-              <div className="flex-1 min-h-[500px] relative">
-                <NetworkGraph
-                  nodes={filteredNetworkNodes}
-                  links={filteredNetworkLinks}
-                  onNodeClick={(id) => {
-                    setSelectedStudentId(id);
-                    setActiveView('individual');
-                  }}
-                />
-              </div>
+              <CohortNetworkGraph
+                nodes={filteredNetworkNodes}
+                links={filteredNetworkLinks}
+                onNodeClick={handleSelectNode}
+              />
             </div>
           )}
         </div>
